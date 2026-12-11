@@ -872,6 +872,25 @@ export function buildProceduralLotMesh(
         makeBox(0.8, 0.08, 0.1, wx, wy + 0.36, bz - 0.02),
       );
     }
+
+    // Side facade windows (±X) for architectural detail from all angles
+    const sideCols = depth >= 4.0 ? 2 : 1;
+    for (let sc = 0; sc < sideCols; sc++) {
+      const sz = zOffset + (sideCols === 2 ? (sc === 0 ? -0.85 : 0.85) : 0);
+      const isSideLit = windowHash(seedBase + f * 11 + sc * 17 + 5) > 0.38;
+      const sideTarget = isSideLit ? litWindowGeos : dimWindowGeos;
+
+      const rx = width / 2 + 0.02;
+      const lx = -width / 2 - 0.02;
+      sideTarget.push(
+        makeBox(0.06, 0.62, 0.64, rx, wy, sz),
+        makeBox(0.06, 0.62, 0.64, lx, wy, sz),
+      );
+      trimGeos.push(
+        makeBox(0.12, 0.07, 0.76, rx + 0.03, wy - 0.35, sz),
+        makeBox(0.12, 0.07, 0.76, lx - 0.03, wy - 0.35, sz),
+      );
+    }
   }
 
   // 3. STOREFRONT LEVEL DISPLAY WINDOWS & ENTRANCES
@@ -1039,6 +1058,39 @@ export function buildProceduralLotMesh(
     group.add(topBun);
   }
 
+  // C. Giant 3D Steaming Ramen Bowl Billboard (on Sakura Ramen Corner)
+  if (lot.rooftopProp === 'ramen_bowl' || isRamen) {
+    const rx = -0.35;
+    const ry = 0.18 + height + 0.56;
+    const rz = zOffset + 0.1;
+
+    // Bowl pedestal foot
+    const foot = new THREE.Mesh(makeCyl(0.42, 0.48, 0.16, 14, rx, ry - 0.32, rz), mats.awningStripeA);
+    foot.castShadow = true;
+    group.add(foot);
+
+    // Flared ceramic ramen bowl
+    const bowl = new THREE.Mesh(makeCyl(0.82, 0.45, 0.52, 16, rx, ry, rz), mats.awningStripeA);
+    bowl.castShadow = true;
+    group.add(bowl);
+
+    // Rich golden ramen broth surface
+    const broth = new THREE.Mesh(makeCyl(0.74, 0.74, 0.05, 16, rx, ry + 0.24, rz), mats.burgerCheeseMat);
+    group.add(broth);
+
+    // Narutomaki fishcake & nori garnish
+    const naruto = new THREE.Mesh(makeCyl(0.18, 0.18, 0.04, 12, rx + 0.25, ry + 0.28, rz + 0.12), mats.coffeeCupMat);
+    const nori = new THREE.Mesh(makeBox(0.32, 0.28, 0.03, rx - 0.32, ry + 0.36, rz - 0.22, -0.25, 0.3), mats.metalDark);
+    group.add(naruto, nori);
+
+    // Twin wooden chopsticks resting diagonally across the rim
+    const stickA = new THREE.Mesh(makeBox(0.04, 0.04, 1.35, rx + 0.08, ry + 0.36, rz, 0.22, 0.35), mats.woodTrim);
+    const stickB = new THREE.Mesh(makeBox(0.04, 0.04, 1.35, rx + 0.18, ry + 0.36, rz + 0.04, 0.22, 0.28), mats.woodTrim);
+    stickA.castShadow = true;
+    stickB.castShadow = true;
+    group.add(stickA, stickB);
+  }
+
   // D. General AC Units & Rooftop Antennas
   if (lot.rooftopProp === 'ac_units' || lot.rooftopProp === 'antenna' || (!isBurgerDiner && !isAptBalcony && !isRamen)) {
     if (isCommercialTower) {
@@ -1102,19 +1154,55 @@ export function buildProceduralLotMesh(
   addMergedBucket(group, awningBGeos, mats.awningStripeB, true, true);
   addMergedBucket(group, lanternGeos, mats.lanternRed, false, false);
 
-  // 8. GLOWING NEON SIGNS & ILLUMINATED STOREFRONT FASCIA
+  // 8. GLOWING NEON SIGNS & ILLUMINATED STOREFRONT FASCIA (with readable CanvasTexture text)
   if (lot.neonSign) {
     const isVertical = isCommercialTower || lot.style === 'commercial_mid';
+    let signTex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = isVertical ? 128 : 512;
+      canvas.height = isVertical ? 512 : 128;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#181422';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = lot.neonSign.color;
+        ctx.lineWidth = 8;
+        ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = lot.neonSign.color;
+        ctx.shadowBlur = 16;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (isVertical) {
+          ctx.font = 'bold 46px system-ui, sans-serif';
+          const chars = lot.neonSign.text.toUpperCase().split('');
+          const step = (canvas.height - 64) / Math.max(1, chars.length);
+          chars.forEach((ch, idx) => {
+            ctx.fillText(ch, canvas.width / 2, 48 + idx * step + step * 0.3);
+          });
+        } else {
+          ctx.font = 'bold 54px system-ui, sans-serif';
+          ctx.fillText(lot.neonSign.text.toUpperCase(), canvas.width / 2, canvas.height / 2 + 2);
+        }
+        signTex = new THREE.CanvasTexture(canvas);
+        signTex.colorSpace = THREE.SRGBColorSpace;
+        signTex.anisotropy = 4;
+      }
+    }
+
     const neonMat = new THREE.MeshStandardMaterial({
-      color: lot.neonSign.color,
+      color: signTex ? '#ffffff' : lot.neonSign.color,
+      map: signTex,
       emissive: lot.neonSign.color,
-      emissiveIntensity: 3.5,
-      roughness: 0.15,
+      emissiveMap: signTex,
+      emissiveIntensity: 2.6,
+      roughness: 0.2,
       toneMapped: false,
     });
+    neonMat.userData = { isNeon: true, ownsMaterial: true };
 
     if (isVertical) {
-      // Vertical blade sign projecting outward from corner
       const signBack = new THREE.Mesh(
         makeBox(0.12, 2.4, 0.6, width / 2 + 0.32, 0.18 + height * 0.6, zOffset + depth / 2 - 0.4),
         mats.metalDark,
@@ -1125,7 +1213,6 @@ export function buildProceduralLotMesh(
       );
       group.add(signBack, signFace);
     } else {
-      // Horizontal fascia sign mounted above awning/entrance
       const signBack = new THREE.Mesh(
         makeBox(2.2, 0.46, 0.14, 0, Math.min(height - 0.2, 2.38), zOffset + depth / 2 + 0.22),
         mats.metalDark,

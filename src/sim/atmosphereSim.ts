@@ -150,11 +150,14 @@ export function computeAtmosphere(rawTimeOfDay: number): AtmosphereState {
   // Solar arc: rises at 6:00, peaks at 12:00, sets at 18:00
   const sunAngle = ((timeOfDay - 6) / 24) * Math.PI * 2;
   const orbitRadius = 46;
-  const sunX = Math.cos(sunAngle) * orbitRadius;
-  const sunY = Math.sin(sunAngle) * orbitRadius;
-  const sunZ = 18;
-
+  const rawSunX = Math.cos(sunAngle) * orbitRadius;
+  const rawSunY = Math.sin(sunAngle) * orbitRadius;
   const isNight = timeOfDay < 6.5 || timeOfDay >= 18.5;
+
+  // At night, elevate the moon arc above the horizon so directional moonlight casts natural downward shadows
+  const sunX = rawSunY < 0 ? -rawSunX * 0.85 : rawSunX;
+  const sunY = rawSunY < 0 ? Math.max(14, Math.abs(rawSunY) * 0.78) : Math.max(4, rawSunY);
+  const sunZ = 18;
 
   return {
     timeOfDay,

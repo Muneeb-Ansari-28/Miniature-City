@@ -97,7 +97,7 @@ export function CityTerrain({ city }: CityTerrainProps) {
       sidewalkLots: swLots,
       sidewalkSeams: seamTransforms,
     };
-  }, [city, blockFootprint]);
+  }, [city]);
 
   useEffect(() => {
     if (dashRef.current) {
@@ -225,19 +225,19 @@ export function CityTerrain({ city }: CityTerrainProps) {
       </instancedMesh>
 
       {/* Instanced dashed lane center markings */}
-      <instancedMesh ref={dashRef} args={[undefined, undefined, dashes.length]}>
+      <instancedMesh ref={dashRef} args={[undefined, undefined, dashes.length]} receiveShadow>
         <boxGeometry args={[1.2, 0.015, 0.12]} />
         <meshStandardMaterial color="#f0eae1" roughness={0.65} />
       </instancedMesh>
 
       {/* Instanced white crosswalk zebra stripes */}
-      <instancedMesh ref={crosswalkRef} args={[undefined, undefined, crosswalks.length]}>
+      <instancedMesh ref={crosswalkRef} args={[undefined, undefined, crosswalks.length]} receiveShadow>
         <boxGeometry args={[0.36, 0.018, 0.95]} />
         <meshStandardMaterial color="#faf6ed" roughness={0.6} />
       </instancedMesh>
 
       {/* Instanced white stop lines */}
-      <instancedMesh ref={stopBarRef} args={[undefined, undefined, stopBars.length]}>
+      <instancedMesh ref={stopBarRef} args={[undefined, undefined, stopBars.length]} receiveShadow>
         <boxGeometry args={[2.0, 0.018, 0.24]} />
         <meshStandardMaterial color="#faf6ed" roughness={0.6} />
       </instancedMesh>

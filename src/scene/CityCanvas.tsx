@@ -32,9 +32,12 @@ function SimulationBridge({ engine }: SimulationBridgeProps) {
   useFrame((_, delta) => {
     const state = useCityStore.getState();
 
-    // Sync manual time scrubber into WorldEngine when autoCycle is off
+    // Sync manual time scrubber & weather into WorldEngine
     if (!state.autoCycleTime && Math.abs(engine.timeOfDay - state.timeOfDay) > 0.001) {
       engine.setTimeOfDay(state.timeOfDay);
+    }
+    if (engine.weather !== state.weather) {
+      engine.setWeather(state.weather);
     }
 
     const scaledDt = delta * state.simSpeed;
@@ -51,7 +54,7 @@ function SimulationBridge({ engine }: SimulationBridgeProps) {
       }
     }
 
-    // Track rolling FPS & expose read-only telemetry on window.__CITY_STATS__
+    // Track rolling FPS & mutate window.__CITY_STATS__ in place (zero per-frame GC allocations)
     const acc = fpsAccRef.current;
     acc.frames += 1;
     acc.elapsed += delta;
@@ -61,16 +64,17 @@ function SimulationBridge({ engine }: SimulationBridgeProps) {
       acc.elapsed = 0;
     }
 
-    window.__CITY_STATS__ = {
-      fps: acc.fps,
-      drawCalls: gl.info.render.calls,
-      triangles: gl.info.render.triangles,
-      geometries: gl.info.memory.geometries,
-      textures: gl.info.memory.textures,
-      activeVehicles: engine.vehicles.length,
-      activePedestrians: engine.pedestrians.length,
-      timeOfDay: engine.timeOfDay,
-    };
+    const stats = window.__CITY_STATS__;
+    if (stats) {
+      stats.fps = acc.fps;
+      stats.drawCalls = gl.info.render.calls;
+      stats.triangles = gl.info.render.triangles;
+      stats.geometries = gl.info.memory.geometries;
+      stats.textures = gl.info.memory.textures;
+      stats.activeVehicles = engine.vehicles.length;
+      stats.activePedestrians = engine.pedestrians.length;
+      stats.timeOfDay = engine.timeOfDay;
+    }
 
     if (!readyMarkedRef.current) {
       readyMarkedRef.current = true;
@@ -87,6 +91,7 @@ interface CityCanvasProps {
 
 export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
   const [contextLost, setContextLost] = useState(false);
+  const canvasDomRef = useRef<HTMLCanvasElement | null>(null);
   const highQuality = useCityStore((s) => s.highQuality);
   const clearSelection = useCityStore((s) => s.clearSelection);
   const overview = CAMERA_PRESETS.overview;
@@ -105,8 +110,18 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
     };
   }, [engine]);
 
+  // Clean up WebGL context listeners on unmount
+  useEffect(() => {
+    return () => {
+      const dom = canvasDomRef.current as (HTMLCanvasElement & {
+        __cleanupWebglListeners?: () => void;
+      }) | null;
+      dom?.__cleanupWebglListeners?.();
+    };
+  }, []);
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
+    <div className="relative h-dvh w-dvw overflow-hidden">
       <Canvas
         shadows={highQuality}
         dpr={highQuality ? [1, 2] : [1, 1.25]}
@@ -118,12 +133,16 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
         }}
         gl={{
           antialias: true,
+          preserveDrawingBuffer: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
         }}
         onPointerMissed={() => clearSelection()}
         onCreated={({ gl }) => {
-          const dom = gl.domElement;
+          const dom = gl.domElement as HTMLCanvasElement & {
+            __cleanupWebglListeners?: () => void;
+          };
+          canvasDomRef.current = dom;
           const handleLost = (e: Event) => {
             e.preventDefault();
             setContextLost(true);
@@ -133,6 +152,10 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
           };
           dom.addEventListener('webglcontextlost', handleLost, false);
           dom.addEventListener('webglcontextrestored', handleRestored, false);
+          dom.__cleanupWebglListeners = () => {
+            dom.removeEventListener('webglcontextlost', handleLost, false);
+            dom.removeEventListener('webglcontextrestored', handleRestored, false);
+          };
         }}
       >
         <SimulationBridge engine={engine} />

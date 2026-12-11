@@ -2,7 +2,13 @@ import { TRAFFIC_CONFIG, VEHICLE_SPECS } from '@/config/constants';
 import type { SeededPRNG } from '@/sim/prng';
 import { sampleRoadEdge, type RoadEdge, type RoadGraph } from '@/sim/roadGraph';
 import { getSignalForAxis } from '@/sim/trafficLights';
-import type { TrafficLightState, VehicleAgent, VehicleType } from '@/sim/types';
+import type {
+  PedestrianAgent,
+  TrafficLightState,
+  VehicleAgent,
+  VehicleType,
+  WeatherMode,
+} from '@/sim/types';
 
 const VEHICLE_TYPE_POOL: readonly VehicleType[] = [
   'taxi',
@@ -92,6 +98,8 @@ export function spawnVehicles(
       status: 'driving',
       brakeLightsOn: false,
       headlightsOn: false,
+      turnSignal: 'none',
+      wheelAngle: 0,
     });
   }
 
@@ -135,9 +143,22 @@ function findLeadVehicleGap(
   return minGap < Infinity ? { gap: minGap, leadSpeed } : null;
 }
 
+function computeTurnDirection(edge: RoadEdge): 'none' | 'left' | 'right' {
+  if (!edge.isIntersectionTurn) return 'none';
+  const v1x = edge.p1.x - edge.p0.x;
+  const v1z = edge.p1.z - edge.p0.z;
+  const v2x = edge.p2.x - edge.p1.x;
+  const v2z = edge.p2.z - edge.p1.z;
+  // 2D cross product in XZ plane: > 0 is right turn, < 0 is left turn
+  const cross = v1x * v2z - v1z * v2x;
+  if (Math.abs(cross) < 0.08) return 'none';
+  return cross > 0 ? 'right' : 'left';
+}
+
 /**
  * Steps all vehicles forward by `dt` seconds, enforcing red-light stop lines,
- * smooth braking, and strict bumper-to-bumper safe headway.
+ * intersection conflict yielding, crosswalk pedestrian yielding, smooth braking,
+ * and strict bumper-to-bumper safe headway.
  */
 export function stepVehicles(
   vehicles: VehicleAgent[],
@@ -146,7 +167,15 @@ export function stepVehicles(
   prng: SeededPRNG,
   dt: number,
   isNight: boolean,
+  weather: WeatherMode = 'clear',
+  pedestrians?: PedestrianAgent[],
 ): void {
+  const isRaining = weather === 'rain';
+  const weatherSpeedMult = isRaining ? 0.88 : 1.0;
+  const safeHeadway = isRaining
+    ? TRAFFIC_CONFIG.minSafeHeadway * 1.3
+    : TRAFFIC_CONFIG.minSafeHeadway;
+
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i]!;
     const edge = graph.edges.get(v.edgeId);
@@ -156,11 +185,13 @@ export function stepVehicles(
       v.nextEdgeId = chooseNextEdgeId(graph, edge, prng);
     }
 
-    let targetSpeed = edge.isIntersectionTurn ? v.maxSpeed * 0.72 : v.maxSpeed;
+    let targetSpeed =
+      (edge.isIntersectionTurn ? v.maxSpeed * 0.72 : v.maxSpeed) * weatherSpeedMult;
     let stopReason: 'none' | 'light' | 'traffic' = 'none';
 
     // 1. Check upcoming intersection traffic signal when on a straight approach edge
-    const distToStopLine = edge.length - v.distanceOnEdge - v.length * 0.5 - TRAFFIC_CONFIG.stopLineBuffer;
+    const distToStopLine =
+      edge.length - v.distanceOnEdge - v.length * 0.5 - TRAFFIC_CONFIG.stopLineBuffer;
     if (!edge.isIntersectionTurn && edge.intersectionId) {
       const light = lightMap.get(edge.intersectionId);
       if (light) {
@@ -170,7 +201,9 @@ export function stepVehicles(
             targetSpeed = 0;
             stopReason = 'light';
           } else if (distToStopLine < 5.5) {
-            const safeApproach = Math.sqrt(Math.max(0, 2 * TRAFFIC_CONFIG.deceleration * distToStopLine));
+            const safeApproach = Math.sqrt(
+              Math.max(0, 2 * TRAFFIC_CONFIG.deceleration * distToStopLine),
+            );
             if (safeApproach < targetSpeed) {
               targetSpeed = Math.min(targetSpeed, safeApproach);
               stopReason = 'light';
@@ -183,7 +216,6 @@ export function stepVehicles(
     // 2. Check lead vehicle headway
     const lead = findLeadVehicleGap(v, vehicles, edge);
     if (lead) {
-      const safeHeadway = TRAFFIC_CONFIG.minSafeHeadway;
       const desiredGap = safeHeadway + Math.max(0, v.speed * 0.35);
       if (lead.gap <= safeHeadway + 0.08) {
         targetSpeed = 0;
@@ -201,11 +233,58 @@ export function stepVehicles(
       }
     }
 
+    // 2b. Check opposing/crossing vehicles inside the same intersection
+    if (edge.isIntersectionTurn) {
+      const fwdX = Math.sin(v.yaw);
+      const fwdZ = Math.cos(v.yaw);
+      for (let j = 0; j < vehicles.length; j++) {
+        if (j === i) continue;
+        const other = vehicles[j]!;
+        if (other.edgeId === v.edgeId) continue;
+        const dx = other.position.x - v.position.x;
+        const dz = other.position.z - v.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < 2.25 * 2.25) {
+          const forwardDot = dx * fwdX + dz * fwdZ;
+          // Yield only if the other vehicle is ahead of us and has higher priority (smaller id or faster)
+          if (forwardDot > 0.35 && (j < i || other.speed > v.speed + 0.3)) {
+            targetSpeed = 0;
+            stopReason = 'traffic';
+            break;
+          }
+        }
+      }
+    }
+
+    // 2c. Yield to pedestrians actively crossing in front of our bumper
+    if (pedestrians && pedestrians.length > 0 && targetSpeed > 0) {
+      const fwdX = Math.sin(v.yaw);
+      const fwdZ = Math.cos(v.yaw);
+      const rightX = Math.cos(v.yaw);
+      const rightZ = -Math.sin(v.yaw);
+      const frontOffset = v.length * 0.5;
+      for (let pIdx = 0; pIdx < pedestrians.length; pIdx++) {
+        const ped = pedestrians[pIdx]!;
+        if (ped.state !== 'walking') continue;
+        const dx = ped.position.x - v.position.x;
+        const dz = ped.position.z - v.position.z;
+        const along = dx * fwdX + dz * fwdZ - frontOffset;
+        if (along > -0.1 && along < 1.65) {
+          const lateral = Math.abs(dx * rightX + dz * rightZ);
+          if (lateral < 0.72) {
+            targetSpeed = 0;
+            stopReason = 'traffic';
+            break;
+          }
+        }
+      }
+    }
+
     // 3. Integrate speed smoothly
     const prevSpeed = v.speed;
     if (targetSpeed < v.speed) {
       const decel =
-        stopReason === 'traffic' && lead && lead.gap <= TRAFFIC_CONFIG.minSafeHeadway + 0.35
+        stopReason === 'traffic' && ((lead && lead.gap <= safeHeadway + 0.35) || targetSpeed === 0)
           ? TRAFFIC_CONFIG.emergencyDeceleration
           : TRAFFIC_CONFIG.deceleration;
       v.speed = Math.max(targetSpeed, v.speed - decel * dt);
@@ -223,7 +302,7 @@ export function stepVehicles(
       }
     }
     if (lead) {
-      const maxAdvance = Math.max(0, lead.gap - TRAFFIC_CONFIG.minSafeHeadway);
+      const maxAdvance = Math.max(0, lead.gap - safeHeadway);
       if (stepDist > maxAdvance) {
         stepDist = maxAdvance;
         v.speed = Math.min(v.speed, lead.leadSpeed);
@@ -231,28 +310,48 @@ export function stepVehicles(
     }
 
     v.distanceOnEdge += stepDist;
+    v.wheelAngle = (v.wheelAngle + stepDist / 0.19) % (Math.PI * 2);
 
-    // 5. Transition to next edge when reaching end of current edge
+    // 5. Transition to next edge(s) when reaching end of current edge
     let activeEdge = edge;
-    if (v.distanceOnEdge >= activeEdge.length && v.nextEdgeId) {
+    let transitions = 0;
+    while (v.distanceOnEdge >= activeEdge.length && v.nextEdgeId && transitions < 2) {
       const overflow = v.distanceOnEdge - activeEdge.length;
       const nextEdge = graph.edges.get(v.nextEdgeId);
       if (nextEdge) {
         v.edgeId = nextEdge.id;
-        v.distanceOnEdge = Math.min(overflow, nextEdge.length * 0.5);
+        v.distanceOnEdge = overflow;
         v.nextEdgeId = chooseNextEdgeId(graph, nextEdge, prng);
         activeEdge = nextEdge;
+        transitions++;
       } else {
         v.distanceOnEdge = activeEdge.length;
+        break;
       }
     }
+    if (v.distanceOnEdge > activeEdge.length) {
+      v.distanceOnEdge = activeEdge.length;
+    }
 
-    // 6. Update transform, status, and lights
-    const sample = sampleRoadEdge(activeEdge, v.distanceOnEdge / Math.max(0.001, activeEdge.length));
+    // 6. Update transform, status, turn signal, and lights
+    const sample = sampleRoadEdge(
+      activeEdge,
+      v.distanceOnEdge / Math.max(0.001, activeEdge.length),
+    );
     v.position.x = sample.position.x;
     v.position.y = sample.position.y;
     v.position.z = sample.position.z;
     v.yaw = sample.yaw;
+
+    // Activate turn signal when turning or within 4.2m of a turning nextEdge
+    if (activeEdge.isIntersectionTurn) {
+      v.turnSignal = computeTurnDirection(activeEdge);
+    } else if (v.nextEdgeId && activeEdge.length - v.distanceOnEdge < 4.2) {
+      const upcoming = graph.edges.get(v.nextEdgeId);
+      v.turnSignal = upcoming ? computeTurnDirection(upcoming) : 'none';
+    } else {
+      v.turnSignal = 'none';
+    }
 
     const isDecelerating = v.speed < prevSpeed - 0.01;
     if (v.speed <= 0.05 && stopReason === 'light') {
@@ -269,6 +368,6 @@ export function stepVehicles(
       v.brakeLightsOn = false;
     }
 
-    v.headlightsOn = isNight;
+    v.headlightsOn = isNight || isRaining;
   }
 }

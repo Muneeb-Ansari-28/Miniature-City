@@ -27,35 +27,40 @@ function buildSeatingPositions(
   capacity: number,
   category: PointOfInterest['category'],
   tileSize: number,
+  rotationY = 0,
 ): Vec3[] {
   const seats: Vec3[] = [];
   const half = tileSize * 0.5;
+  const cos = Math.cos(rotationY);
+  const sin = Math.sin(rotationY);
 
   if (category === 'park' || category === 'landmark') {
-    const ringRadius = tileSize * 0.28;
+    const ringRadius = tileSize * 0.34;
     for (let i = 0; i < capacity; i++) {
       const angle = (i / Math.max(1, capacity)) * Math.PI * 2 + 0.35;
       seats.push({
         x: Number((worldPos.x + Math.cos(angle) * ringRadius).toFixed(3)),
-        y: SIDEWALK_HEIGHT,
+        y: SIDEWALK_HEIGHT + 0.12,
         z: Number((worldPos.z + Math.sin(angle) * ringRadius).toFixed(3)),
       });
     }
     return seats;
   }
 
-  // Restaurants/cafes/shops: place pairs of patio chairs around sidewalk tables
+  // Restaurants/cafes/shops: place pairs of patio chairs around sidewalk tables, respecting lot.rotationY
   const perRow = Math.min(4, Math.max(2, Math.ceil(capacity / 2)));
   const spacingX = (tileSize - 1.4) / Math.max(1, perRow - 1);
   for (let i = 0; i < capacity; i++) {
     const rowIdx = Math.floor(i / perRow);
     const colIdx = i % perRow;
-    const xOffset = -((perRow - 1) * spacingX) / 2 + colIdx * spacingX;
-    const zOffset = half - 0.55 - rowIdx * 0.72;
+    const lx = -((perRow - 1) * spacingX) / 2 + colIdx * spacingX;
+    const lz = half - 0.55 - rowIdx * 0.72;
+    const wx = worldPos.x + lx * cos + lz * sin;
+    const wz = worldPos.z - lx * sin + lz * cos;
     seats.push({
-      x: Number((worldPos.x + xOffset).toFixed(3)),
+      x: Number(wx.toFixed(3)),
       y: SIDEWALK_HEIGHT,
-      z: Number((worldPos.z + zOffset).toFixed(3)),
+      z: Number(wz.toFixed(3)),
     });
   }
   return seats;
@@ -108,16 +113,19 @@ export function generateCity(blueprint: CityBlueprint = DEFAULT_CITY_BLUEPRINT):
       }
 
       if (cell.poi) {
+        const rotY = cell.rotationY ?? 0;
         const seatingPositions = buildSeatingPositions(
           worldPos,
           cell.poi.capacity,
           cell.poi.category,
           tileSize,
+          rotY,
         );
+        const entLz = tileSize * 0.48;
         const entrancePos: Vec3 = {
-          x: worldPos.x,
+          x: Number((worldPos.x + entLz * Math.sin(rotY)).toFixed(3)),
           y: SIDEWALK_HEIGHT,
-          z: worldPos.z + tileSize * 0.48,
+          z: Number((worldPos.z + entLz * Math.cos(rotY)).toFixed(3)),
         };
         pois.push({
           id: cell.poi.id,

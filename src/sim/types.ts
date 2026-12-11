@@ -131,6 +131,8 @@ export interface VehicleAgent {
   status: VehicleStatus;
   brakeLightsOn: boolean;
   headlightsOn: boolean;
+  turnSignal: 'none' | 'left' | 'right';
+  wheelAngle: number;
 }
 
 export type PedestrianState =
@@ -155,6 +157,8 @@ export interface PedestrianAgent {
   targetPoiId: string | null;
   seatIndex: number | null;
   dwellTimer: number;
+  hasUmbrella?: boolean;
+  umbrellaColor?: string;
 }
 
 export interface AtmosphereState {

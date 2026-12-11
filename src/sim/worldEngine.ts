@@ -6,9 +6,15 @@ import {
   TRAFFIC_CONFIG,
 } from '@/config/constants';
 import { DEFAULT_CITY_BLUEPRINT, type CityBlueprint } from '@/config/cityLayout';
+import { createAnimalRoster, updateAnimalSim, type AnimalAgent } from '@/sim/animalSim';
 import { computeAtmosphere, normalizeTimeOfDay } from '@/sim/atmosphereSim';
 import { generateCity } from '@/sim/cityGenerator';
-import { buildSidewalkGraph, spawnPedestrians, stepPedestrians, type SidewalkGraph } from '@/sim/pedestrianSim';
+import {
+  buildSidewalkGraph,
+  spawnPedestrians,
+  stepPedestrians,
+  type SidewalkGraph,
+} from '@/sim/pedestrianSim';
 import { createPRNG, type SeededPRNG } from '@/sim/prng';
 import { buildRoadGraph, type RoadGraph } from '@/sim/roadGraph';
 import { createTrafficLights, stepTrafficLights } from '@/sim/trafficLights';
@@ -20,6 +26,7 @@ import type {
   PointOfInterest,
   TrafficLightState,
   VehicleAgent,
+  WeatherMode,
 } from '@/sim/types';
 
 export interface WorldEngineOptions {
@@ -43,10 +50,13 @@ export class WorldEngine {
   readonly trafficLights: TrafficLightState[];
   readonly vehicles: VehicleAgent[];
   readonly pedestrians: PedestrianAgent[];
+  readonly animals: AnimalAgent[];
 
   private readonly lightMap: Map<string, TrafficLightState>;
   private readonly poiMap: Map<string, PointOfInterest>;
+  private readonly pedMap: Map<string, PedestrianAgent>;
   private _timeOfDay: number;
+  private _weather: WeatherMode = 'clear';
   private _atmosphere: AtmosphereState;
   private _elapsedSimTime = 0;
 
@@ -75,10 +85,16 @@ export class WorldEngine {
       this.prng,
       options.pedestrianCount ?? PEDESTRIAN_CONFIG.count,
     );
+    this.pedMap = new Map(this.pedestrians.map((p) => [p.id, p]));
+    this.animals = createAnimalRoster(this.city, this.pedestrians, this.prng);
   }
 
   get timeOfDay(): number {
     return this._timeOfDay;
+  }
+
+  get weather(): WeatherMode {
+    return this._weather;
   }
 
   get atmosphere(): AtmosphereState {
@@ -94,12 +110,24 @@ export class WorldEngine {
     this._atmosphere = computeAtmosphere(this._timeOfDay);
   }
 
+  setWeather(weather: WeatherMode): void {
+    this._weather = weather;
+  }
+
   getPoiById(id: string): PointOfInterest | undefined {
     return this.poiMap.get(id);
   }
 
   getVehicleById(id: string): VehicleAgent | undefined {
     return this.vehicles.find((v) => v.id === id);
+  }
+
+  getPedestrianById(id: string): PedestrianAgent | undefined {
+    return this.pedMap.get(id);
+  }
+
+  getAnimalById(id: string): AnimalAgent | undefined {
+    return this.animals.find((a) => a.id === id);
   }
 
   /**
@@ -123,6 +151,8 @@ export class WorldEngine {
       this.prng,
       dt,
       this._atmosphere.isNight,
+      this._weather,
+      this.pedestrians,
     );
     stepPedestrians(
       this.pedestrians,
@@ -131,7 +161,10 @@ export class WorldEngine {
       this.lightMap,
       this.prng,
       dt,
+      this._weather,
+      this._timeOfDay,
     );
+    updateAnimalSim(this.animals, dt, this.pedestrians, this.prng, this.pedMap);
   }
 }
 

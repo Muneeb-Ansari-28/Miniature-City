@@ -40,17 +40,27 @@ function BuildingLotItem({ lot, mats, onSelectPoi }: BuildingLotItemProps) {
     };
   }, [lot, mats]);
 
-  // Dispose cloned/procedural geometries on unmount
+  // Dispose cloned/procedural geometries and non-shared per-lot materials on unmount
   useEffect(() => {
+    const sharedSet = new Set<THREE.Material>(Object.values(mats));
     return () => {
       if (!loadedObject) return;
       loadedObject.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.geometry.dispose();
+          const matList = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of matList) {
+            if (m && !sharedSet.has(m)) {
+              const std = m as THREE.MeshStandardMaterial;
+              std.map?.dispose();
+              std.emissiveMap?.dispose();
+              m.dispose();
+            }
+          }
         }
       });
     };
-  }, [loadedObject]);
+  }, [loadedObject, mats]);
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     if (!lot.poiId) return;
@@ -86,6 +96,7 @@ export function CityBuildings({ city, engine }: CityBuildingsProps) {
   const selectPoi = useCityStore((s) => s.selectPoi);
   const selectedPoiId = useCityStore((s) => s.selectedPoiId);
   const sharedMats = useMemo(() => createBuildingSharedMaterials(), []);
+  const groupRef = useRef<THREE.Group>(null);
   const lastEmissiveRef = useRef(-1);
 
   const buildableLots = useMemo(
@@ -106,8 +117,21 @@ export function CityBuildings({ city, engine }: CityBuildingsProps) {
     const strength = engine.atmosphere.emissiveStrength;
     if (Math.abs(strength - lastEmissiveRef.current) > 0.005) {
       lastEmissiveRef.current = strength;
-      sharedMats.litWindowWarm.emissiveIntensity = 0.25 + strength * 1.95;
-      sharedMats.litWindowAmber.emissiveIntensity = 0.2 + strength * 1.75;
+      sharedMats.litWindowWarm.emissiveIntensity = 0.2 + strength * 1.95;
+      sharedMats.litWindowAmber.emissiveIntensity = 0.15 + strength * 1.75;
+      sharedMats.litWindowPeach.emissiveIntensity = 0.15 + strength * 1.65;
+      sharedMats.lanternRed.emissiveIntensity = 0.35 + strength * 2.15;
+      sharedMats.lanternAmber.emissiveIntensity = 0.35 + strength * 2.05;
+      sharedMats.vendingDisplay.emissiveIntensity = 0.45 + strength * 1.65;
+      if (groupRef.current) {
+        groupRef.current.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+            if (child.material.userData?.isNeon) {
+              child.material.emissiveIntensity = 0.4 + strength * 2.4;
+            }
+          }
+        });
+      }
     }
     // Animate realistic fountain water ripples & cascading waterfall shimmer
     if (sharedMats.waterMat.userData.uTime) {
@@ -120,7 +144,7 @@ export function CityBuildings({ city, engine }: CityBuildingsProps) {
   const selectedPoi = selectedPoiId ? engine.getPoiById(selectedPoiId) : undefined;
 
   return (
-    <group name="city-buildings">
+    <group ref={groupRef} name="city-buildings">
       {buildableLots.map((lot) => (
         <BuildingLotItem
           key={lot.id}

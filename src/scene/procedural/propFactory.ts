@@ -102,11 +102,18 @@ export function computeCityPropLayout(city: GeneratedCity): CityPropLayout {
         }
       }
 
-      benches.push(
-        { position: { x: x - 1.1, y: SIDEWALK_HEIGHT + 0.14, z: z + 0.75 }, rotationY: 0, scale: 1 },
-        { position: { x: x + 1.1, y: SIDEWALK_HEIGHT + 0.14, z: z - 0.75 }, rotationY: Math.PI, scale: 1 },
-        { position: { x: x - 0.75, y: SIDEWALK_HEIGHT + 0.14, z: z - 1.1 }, rotationY: Math.PI / 2, scale: 1 },
-      );
+      if (isWestPlayground) {
+        // Place benches cleanly along perimeter paths, clear of slide, swing, sandbox, and seesaw
+        benches.push(
+          { position: { x: x, y: SIDEWALK_HEIGHT + 0.14, z: z + 2.25 }, rotationY: Math.PI, scale: 1 },
+          { position: { x: x, y: SIDEWALK_HEIGHT + 0.14, z: z - 2.25 }, rotationY: 0, scale: 1 },
+        );
+      } else {
+        benches.push(
+          { position: { x: x - 1.15, y: SIDEWALK_HEIGHT + 0.14, z: z + 1.0 }, rotationY: 0, scale: 1 },
+          { position: { x: x + 1.15, y: SIDEWALK_HEIGHT + 0.14, z: z - 1.0 }, rotationY: Math.PI, scale: 1 },
+        );
+      }
       trashCans.push({
         position: { x: x + 2.1, y: SIDEWALK_HEIGHT + 0.14, z: z + 0.5 },
         rotationY: 0,
@@ -143,32 +150,42 @@ export function computeCityPropLayout(city: GeneratedCity): CityPropLayout {
       });
     }
 
-    // C. RESTAURANTS & CAFES (Bustling patio tables + umbrellas)
+    // C. RESTAURANTS & CAFES (Bustling patio tables + umbrellas, respecting lot.rotationY)
     if (lot.type === 'restaurant') {
       const isRamen = lot.style === 'ramen_corner' || lot.poiId === 'sakura-ramen-corner';
       const count = isRamen ? 4 : 2;
       const xOffsets = isRamen ? [-1.6, -0.55, 0.55, 1.6] : [-1.3, 1.3];
+      const cosR = Math.cos(lot.rotationY);
+      const sinR = Math.sin(lot.rotationY);
 
       for (let i = 0; i < count; i++) {
-        const tx = x + xOffsets[i]!;
-        const tz = z + half - (isRamen ? 0.95 : 0.8);
+        const lx = xOffsets[i]!;
+        const lz = half - (isRamen ? 0.95 : 0.8);
+        const tx = x + lx * cosR + lz * sinR;
+        const tz = z - lx * sinR + lz * cosR;
         tables.push({
           position: { x: tx, y: SIDEWALK_HEIGHT, z: tz },
-          rotationY: 0,
+          rotationY: lot.rotationY,
           scale: 1,
         });
         umbrellas.push({
           position: { x: tx, y: SIDEWALK_HEIGHT, z: tz },
-          rotationY: umbrellaIdx * 0.72 + i * 0.4,
+          rotationY: lot.rotationY + umbrellaIdx * 0.72 + i * 0.4,
           scale: 1,
           color: umbrellaPalette[umbrellaIdx % umbrellaPalette.length],
         });
         umbrellaIdx++;
       }
 
+      const tLx = -half + 0.65;
+      const tLz = half - 0.45;
       trashCans.push({
-        position: { x: x - half + 0.65, y: SIDEWALK_HEIGHT, z: z + half - 0.45 },
-        rotationY: 0,
+        position: {
+          x: x + tLx * cosR + tLz * sinR,
+          y: SIDEWALK_HEIGHT,
+          z: z - tLx * sinR + tLz * cosR,
+        },
+        rotationY: lot.rotationY,
         scale: 1,
       });
     }
@@ -328,9 +345,9 @@ export function computeCityPropLayout(city: GeneratedCity): CityPropLayout {
     // Apartment Warm (x: -12, z: -6, rotY: PI/2), east wall at x = -9.78
     { position: { x: -9.64, y: SIDEWALK_HEIGHT + 2.5, z: -6.9 }, rotationY: Math.PI * 0.5, scale: 0.9 },
     { position: { x: -9.64, y: SIDEWALK_HEIGHT + 3.9, z: -5.1 }, rotationY: Math.PI * 0.5, scale: 0.9 },
-    // Commercial Tower (x: 6, z: -12), west wall at x = 3.68
-    { position: { x: 3.82, y: SIDEWALK_HEIGHT + 3.2, z: -11.3 }, rotationY: -Math.PI * 0.5, scale: 0.9 },
-    { position: { x: 3.82, y: SIDEWALK_HEIGHT + 4.8, z: -12.7 }, rotationY: -Math.PI * 0.5, scale: 0.9 },
+    // Commercial Tower (x: 6, z: -12), west wall at x = 3.675 -> mount flush on exterior at x = 3.535
+    { position: { x: 3.535, y: SIDEWALK_HEIGHT + 3.2, z: -11.3 }, rotationY: -Math.PI * 0.5, scale: 0.9 },
+    { position: { x: 3.535, y: SIDEWALK_HEIGHT + 4.8, z: -12.7 }, rotationY: -Math.PI * 0.5, scale: 0.9 },
     // South Apartment (x: -12, z: 12, rotY: PI), north wall at z = 9.78
     { position: { x: -11.2, y: SIDEWALK_HEIGHT + 2.8, z: 9.64 }, rotationY: Math.PI, scale: 0.9 },
   );

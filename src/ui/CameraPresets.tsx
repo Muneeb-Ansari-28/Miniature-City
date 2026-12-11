@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Camera, Car, MapPin, Menu, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Car, Dog, MapPin, Menu, X } from 'lucide-react';
 import { CAMERA_PRESETS } from '@/config/constants';
 import type { CameraPresetId } from '@/sim/types';
 import { defaultWorldEngine, type WorldEngine } from '@/sim/worldEngine';
@@ -12,23 +12,46 @@ interface CameraPresetsProps {
 const PRESET_ORDER: CameraPresetId[] = ['overview', 'plaza', 'downtown', 'topdown'];
 
 /**
- * Top-right collapsible menu & camera/POI quick-jump drawer.
+ * Top-right collapsible menu & camera/POI/follow quick-jump drawer.
  */
 export function CameraPresets({ engine = defaultWorldEngine }: CameraPresetsProps) {
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const cameraPreset = useCityStore((s) => s.cameraPreset);
   const setCameraPreset = useCityStore((s) => s.setCameraPreset);
   const selectPoi = useCityStore((s) => s.selectPoi);
   const followVehicle = useCityStore((s) => s.followVehicle);
+  const followAnimal = useCityStore((s) => s.followAnimal);
 
   const firstVehicle = engine.vehicles[0];
+  const firstWalkingDog = engine.animals.find((a) => a.type === 'dog' && a.pedestrianOwnerId);
+
+  // Close drawer on outside click or Escape key
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
 
   return (
-    <div className="pointer-events-auto relative flex flex-col items-end">
+    <div ref={containerRef} className="pointer-events-auto relative flex flex-col items-end">
       <button
         type="button"
         aria-label="Toggle city navigation menu"
         aria-expanded={open}
+        aria-controls="city-nav-drawer"
         onClick={() => setOpen((v) => !v)}
         className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-stone-950/65 text-stone-100 shadow-lg backdrop-blur-md transition hover:border-amber-300/40 hover:bg-stone-900/80"
       >
@@ -36,7 +59,11 @@ export function CameraPresets({ engine = defaultWorldEngine }: CameraPresetsProp
       </button>
 
       {open && (
-        <div className="mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/15 bg-stone-950/80 p-3 text-xs text-stone-100 shadow-2xl backdrop-blur-lg">
+        <div
+          id="city-nav-drawer"
+          role="menu"
+          className="mt-2 max-h-[70dvh] w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-white/15 bg-stone-950/85 p-3 text-xs text-stone-100 shadow-2xl backdrop-blur-lg"
+        >
           <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
             <Camera className="h-3.5 w-3.5" />
             Camera Angles
@@ -48,6 +75,7 @@ export function CameraPresets({ engine = defaultWorldEngine }: CameraPresetsProp
                 <button
                   key={id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setCameraPreset(id)}
                   className={`rounded-lg px-2.5 py-1.5 text-left font-medium transition ${
                     active
@@ -84,20 +112,37 @@ export function CameraPresets({ engine = defaultWorldEngine }: CameraPresetsProp
             ))}
           </div>
 
-          {firstVehicle && (
-            <button
-              type="button"
-              data-testid="ride-along-btn"
-              onClick={() => {
-                followVehicle(firstVehicle.id);
-                setOpen(false);
-              }}
-              className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400/20 px-3 py-2 font-semibold text-amber-200 ring-1 ring-amber-300/40 transition hover:bg-amber-400/30"
-            >
-              <Car className="h-3.5 w-3.5" />
-              Ride-Along ({firstVehicle.label})
-            </button>
-          )}
+          <div className="mt-3 flex flex-col gap-1.5">
+            {firstVehicle && (
+              <button
+                type="button"
+                data-testid="ride-along-btn"
+                onClick={() => {
+                  followVehicle(firstVehicle.id);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400/20 px-3 py-2 font-semibold text-amber-200 ring-1 ring-amber-300/40 transition hover:bg-amber-400/30"
+              >
+                <Car className="h-3.5 w-3.5" />
+                Ride-Along ({firstVehicle.label})
+              </button>
+            )}
+
+            {firstWalkingDog && (
+              <button
+                type="button"
+                data-testid="follow-pet-btn"
+                onClick={() => {
+                  followAnimal(firstWalkingDog.id);
+                  setOpen(false);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-400/15 px-3 py-1.5 font-semibold text-emerald-200 ring-1 ring-emerald-300/30 transition hover:bg-emerald-400/25"
+              >
+                <Dog className="h-3.5 w-3.5" />
+                Follow City Dog
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

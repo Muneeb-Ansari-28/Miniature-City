@@ -25,8 +25,11 @@ export function CameraRig({ engine }: CameraRigProps) {
   const cameraPreset = useCityStore((s) => s.cameraPreset);
   const cameraPresetVersion = useCityStore((s) => s.cameraPresetVersion);
   const selectedPoiId = useCityStore((s) => s.selectedPoiId);
+  const poiFocusVersion = useCityStore((s) => s.poiFocusVersion);
   const followedVehicleId = useCityStore((s) => s.followedVehicleId);
+  const followedAnimalId = useCityStore((s) => s.followedAnimalId);
   const followVehicle = useCityStore((s) => s.followVehicle);
+  const followAnimal = useCityStore((s) => s.followAnimal);
 
   const isTransitioningRef = useRef(false);
   const transitionGoalPos = useRef(new THREE.Vector3(28, 24, 28));
@@ -59,7 +62,7 @@ export function CameraRig({ engine }: CameraRigProps) {
       transitionGoalPos.current.set(poi.worldPos.x + 11.5, 9.8, poi.worldPos.z + 12.5);
     }
     isTransitioningRef.current = true;
-  }, [selectedPoiId, engine]);
+  }, [selectedPoiId, poiFocusVersion, engine]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -79,6 +82,26 @@ export function CameraRig({ engine }: CameraRigProps) {
           v.position.x - Math.sin(v.yaw) * backDist,
           v.position.y + height,
           v.position.z - Math.cos(v.yaw) * backDist,
+        );
+        camera.position.lerp(desiredPos, lerpAlpha);
+        controls.target.lerp(desiredTarget, lerpAlpha * 1.4);
+        controls.update();
+        return;
+      }
+    }
+
+    // Follow Pet / Animal mode
+    if (followedAnimalId) {
+      const a = engine.getAnimalById(followedAnimalId);
+      if (a) {
+        isTransitioningRef.current = false;
+        const backDist = 5.4;
+        const height = 3.6;
+        desiredTarget.set(a.position.x, a.position.y + 0.45, a.position.z);
+        desiredPos.set(
+          a.position.x - Math.sin(a.rotationY) * backDist,
+          a.position.y + height,
+          a.position.z - Math.cos(a.rotationY) * backDist,
         );
         camera.position.lerp(desiredPos, lerpAlpha);
         controls.target.lerp(desiredTarget, lerpAlpha * 1.4);
@@ -118,11 +141,11 @@ export function CameraRig({ engine }: CameraRigProps) {
       minPolarAngle={CAMERA_CONFIG.minPolarAngle}
       maxPolarAngle={CAMERA_CONFIG.maxPolarAngle}
       onStart={() => {
-        // Manual user interaction cancels auto-transition & exits Ride-Along Follow Cam
+        // Manual user interaction cancels auto-transition & exits Follow Cam modes
         isTransitioningRef.current = false;
-        if (useCityStore.getState().followedVehicleId) {
-          followVehicle(null);
-        }
+        const s = useCityStore.getState();
+        if (s.followedVehicleId) followVehicle(null);
+        if (s.followedAnimalId) followAnimal(null);
       }}
     />
   );

@@ -47,7 +47,9 @@ function createFlyingBirdGeometry(): THREE.BufferGeometry {
     return g;
   });
 
-  return mergeGeometries(indexed, false)!;
+  const merged = mergeGeometries(indexed, false)!;
+  for (const g of indexed) g.dispose();
+  return merged;
 }
 
 /**
@@ -64,10 +66,14 @@ export function MicroDetails({ city }: MicroDetailsProps) {
     for (const lot of city.lots) {
       const h = lot.height ?? 4.2;
       if (lot.hasSteam) {
+        const lx = 1.05;
+        const lz = (lot.style === 'ramen_corner' ? -0.45 : lot.type === 'restaurant' ? -0.3 : 0) + 0.3;
+        const cosR = Math.cos(lot.rotationY);
+        const sinR = Math.sin(lot.rotationY);
         origins.push({
-          x: lot.worldPos.x + 0.95,
-          y: 0.18 + h + 0.95,
-          z: lot.worldPos.z - 0.15,
+          x: lot.worldPos.x + lx * cosR + lz * sinR,
+          y: 0.18 + h + 1.2,
+          z: lot.worldPos.z - lx * sinR + lz * cosR,
         });
       }
     }

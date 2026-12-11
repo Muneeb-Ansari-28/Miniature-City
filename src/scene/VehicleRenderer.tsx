@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -13,6 +13,10 @@ interface VehicleRendererProps {
 }
 
 const scratchObj = new THREE.Object3D();
+const wheelScratchObj = new THREE.Object3D();
+wheelScratchObj.rotation.order = 'YXZ';
+const coneScratchObj = new THREE.Object3D();
+coneScratchObj.rotation.order = 'YXZ';
 const scratchColor = new THREE.Color();
 
 const COLOR_RED_ON = new THREE.Color('#ff2424');
@@ -25,7 +29,16 @@ const COLOR_GREEN_OFF = new THREE.Color('#10331d');
 const COLOR_HEADLIGHT_ON = new THREE.Color('#fff7d6');
 const COLOR_HEADLIGHT_OFF = new THREE.Color('#5e5a52');
 const COLOR_BRAKE_ON = new THREE.Color('#ff2020');
+const COLOR_TAIL_NIGHT = new THREE.Color('#9e1b1b');
 const COLOR_BRAKE_OFF = new THREE.Color('#401515');
+const COLOR_BLINKER_ON = new THREE.Color('#ffaa1d');
+
+const WHEEL_SIGNS: readonly [number, number][] = [
+  [-1, 1],
+  [1, 1],
+  [-1, -1],
+  [1, -1],
+];
 
 const VEHICLE_TYPES: readonly VehicleType[] = ['sedan', 'taxi', 'compact', 'van', 'bus'];
 
@@ -51,6 +64,21 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
   const lightCount = engine.trafficLights.length;
 
   const geometries = useMemo(() => buildAllVehicleGeometries(), []);
+
+  // Dispose all procedural vehicle geometries on unmount
+  useEffect(() => {
+    return () => {
+      VEHICLE_TYPES.forEach((t) => {
+        const pack = geometries.packs[t];
+        pack.body.dispose();
+        pack.glass.dispose();
+        pack.chrome.dispose();
+        pack.roofSign?.dispose();
+      });
+      geometries.wheel.tire.dispose();
+      geometries.wheel.hubcap.dispose();
+    };
+  }, [geometries]);
 
   // Partition vehicles by type
   const typeGroups = useMemo(() => {
@@ -101,14 +129,17 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
   const brakeLightsRef = useRef<THREE.InstancedMesh>(null);
   const headlightConeRef = useRef<THREE.InstancedMesh>(null);
 
-  // Traffic lights
+  // Traffic lights & reticle
   const poleRef = useRef<THREE.InstancedMesh>(null);
+  const housingRef = useRef<THREE.InstancedMesh>(null);
   const lensRedRef = useRef<THREE.InstancedMesh>(null);
   const lensYellowRef = useRef<THREE.InstancedMesh>(null);
   const lensGreenRef = useRef<THREE.InstancedMesh>(null);
+  const reticleGroupRef = useRef<THREE.Group>(null);
 
   const polePlacements = useMemo(() => {
-    const half = engine.city.tileSize * 0.5 - 0.55;
+    // Ground traffic light poles strictly on the raised sidewalk curb corners (tile half + 0.18)
+    const half = engine.city.tileSize * 0.5 + 0.18;
     const list: { x: number; z: number; axis: 'NS' | 'EW'; lightIndex: number }[] = [];
     engine.trafficLights.forEach((light, idx) => {
       list.push({
@@ -150,6 +181,12 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         scratchObj.updateMatrix();
         poleRef.current!.setMatrixAt(i, scratchObj.matrix);
 
+        if (housingRef.current) {
+          scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 1.88, p.z);
+          scratchObj.updateMatrix();
+          housingRef.current.setMatrixAt(i, scratchObj.matrix);
+        }
+
         scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 2.08, p.z);
         scratchObj.updateMatrix();
         lensRedRef.current!.setMatrixAt(i, scratchObj.matrix);
@@ -163,6 +200,7 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         lensGreenRef.current!.setMatrixAt(i, scratchObj.matrix);
       });
       poleRef.current.instanceMatrix.needsUpdate = true;
+      if (housingRef.current) housingRef.current.instanceMatrix.needsUpdate = true;
       lensRedRef.current.instanceMatrix.needsUpdate = true;
       lensYellowRef.current.instanceMatrix.needsUpdate = true;
       lensGreenRef.current.instanceMatrix.needsUpdate = true;
@@ -171,7 +209,9 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
   }, [typeGroups, polePlacements]);
 
   // Update transforms and lighting in useFrame
-  useFrame(() => {
+  useFrame(({ clock }) => {
+    const tNow = clock.elapsedTime;
+    const blinkOn = Math.floor(tNow * 3.8) % 2 === 0;
     const vehicles = engine.vehicles;
     const isNight = engine.atmosphere.isNight;
 
@@ -255,76 +295,98 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
           lightWidth = 0.90;
         }
 
-        // 4 Wheels
-        const wheelOffsets: [number, number][] = [
-          [-wdx, wdz],
-          [wdx, wdz],
-          [-wdx, -wdz],
-          [wdx, -wdz],
-        ];
-
+        // 4 Wheels (spinning by travel distance, zero per-frame array allocations)
         for (let w = 0; w < 4; w++) {
-          const [ox, oz] = wheelOffsets[w]!;
+          const [sx, sz] = WHEEL_SIGNS[w]!;
+          const ox = sx * wdx;
+          const oz = sz * wdz;
           const wx = v.position.x + cosY * ox + sinY * oz;
           const wz = v.position.z - sinY * ox + cosY * oz;
 
-          // Tire
-          scratchObj.position.set(wx, v.position.y + 0.18, wz);
-          scratchObj.rotation.set(0, v.yaw, 0);
-          scratchObj.scale.set(1, 1, 1);
-          scratchObj.updateMatrix();
-          tiresRef.current.setMatrixAt(i * 4 + w, scratchObj.matrix);
+          // Tire (spins around local X axis after yaw)
+          wheelScratchObj.position.set(wx, v.position.y + 0.18, wz);
+          wheelScratchObj.rotation.set(v.wheelAngle, v.yaw, 0);
+          wheelScratchObj.scale.set(1, 1, 1);
+          wheelScratchObj.updateMatrix();
+          tiresRef.current.setMatrixAt(i * 4 + w, wheelScratchObj.matrix);
 
-          // Hubcap: on the outer face of the wheel
-          // If ox > 0 (right wheel), faces +X in local space; if ox < 0, rotated to face -X
-          scratchObj.rotation.set(0, ox > 0 ? v.yaw : v.yaw + Math.PI, 0);
-          scratchObj.updateMatrix();
-          hubcapsRef.current.setMatrixAt(i * 4 + w, scratchObj.matrix);
+          // Hubcap on outer face of the wheel
+          wheelScratchObj.rotation.set(
+            ox > 0 ? v.wheelAngle : -v.wheelAngle,
+            ox > 0 ? v.yaw : v.yaw + Math.PI,
+            0,
+          );
+          wheelScratchObj.updateMatrix();
+          hubcapsRef.current.setMatrixAt(i * 4 + w, wheelScratchObj.matrix);
         }
 
-        // Front Headlights
-        scratchObj.position.set(
-          v.position.x + sinY * frontLightZ,
-          v.position.y + frontLightY,
-          v.position.z + cosY * frontLightZ,
-        );
-        scratchObj.rotation.set(0, v.yaw, 0);
-        scratchObj.scale.set(lightWidth, 0.10, 0.08);
-        scratchObj.updateMatrix();
-        headlightsRef.current.setMatrixAt(i, scratchObj.matrix);
-        headlightsRef.current.setColorAt(
-          i,
-          v.headlightsOn || isNight ? COLOR_HEADLIGHT_ON : COLOR_HEADLIGHT_OFF,
-        );
+        // Split Left/Right Front Headlight Pods (flanking the chrome radiator grille — zero z-fighting)
+        const podOffsetX = lightWidth * 0.42;
+        const podW = lightWidth * 0.24;
+        for (let side = 0; side < 2; side++) {
+          const sx = side === 0 ? -podOffsetX : podOffsetX;
+          const isLeft = side === 0;
+          const blinkerActive =
+            blinkOn &&
+            ((isLeft && v.turnSignal === 'left') || (!isLeft && v.turnSignal === 'right'));
 
-        // Rear Brake Lights
-        scratchObj.position.set(
-          v.position.x + sinY * rearLightZ,
-          v.position.y + rearLightY,
-          v.position.z + cosY * rearLightZ,
-        );
-        scratchObj.rotation.set(0, v.yaw, 0);
-        scratchObj.scale.set(lightWidth, 0.10, 0.08);
-        scratchObj.updateMatrix();
-        brakeLightsRef.current.setMatrixAt(i, scratchObj.matrix);
-        brakeLightsRef.current.setColorAt(i, v.brakeLightsOn ? COLOR_BRAKE_ON : COLOR_BRAKE_OFF);
+          // Front pod
+          scratchObj.position.set(
+            v.position.x + cosY * sx + sinY * frontLightZ,
+            v.position.y + frontLightY,
+            v.position.z - sinY * sx + cosY * frontLightZ,
+          );
+          scratchObj.rotation.set(0, v.yaw, 0);
+          scratchObj.scale.set(podW, 0.11, 0.08);
+          scratchObj.updateMatrix();
+          headlightsRef.current.setMatrixAt(i * 2 + side, scratchObj.matrix);
+          headlightsRef.current.setColorAt(
+            i * 2 + side,
+            blinkerActive
+              ? COLOR_BLINKER_ON
+              : v.headlightsOn || isNight
+                ? COLOR_HEADLIGHT_ON
+                : COLOR_HEADLIGHT_OFF,
+          );
 
-        // Headlight road cone projection
+          // Rear taillight / brake / blinker pod
+          scratchObj.position.set(
+            v.position.x + cosY * sx + sinY * rearLightZ,
+            v.position.y + rearLightY,
+            v.position.z - sinY * sx + cosY * rearLightZ,
+          );
+          scratchObj.rotation.set(0, v.yaw, 0);
+          scratchObj.scale.set(podW, 0.11, 0.08);
+          scratchObj.updateMatrix();
+          brakeLightsRef.current.setMatrixAt(i * 2 + side, scratchObj.matrix);
+          brakeLightsRef.current.setColorAt(
+            i * 2 + side,
+            blinkerActive
+              ? COLOR_BLINKER_ON
+              : v.brakeLightsOn
+                ? COLOR_BRAKE_ON
+                : v.headlightsOn || isNight
+                  ? COLOR_TAIL_NIGHT
+                  : COLOR_BRAKE_OFF,
+          );
+        }
+
+        // Headlight road cone projection (YXZ Euler order ensures forward beam for ALL headings N/S/E/W)
         if (isNight || v.headlightsOn) {
           const coneOffset = frontLightZ + 1.25;
-          scratchObj.position.set(
+          coneScratchObj.position.set(
             v.position.x + sinY * coneOffset,
             v.position.y + 0.22,
             v.position.z + cosY * coneOffset,
           );
-          scratchObj.rotation.set(-Math.PI / 2, 0, -v.yaw);
-          scratchObj.scale.set(1.1, 1.2, 1.1);
+          coneScratchObj.rotation.set(-Math.PI / 2, v.yaw, 0);
+          coneScratchObj.scale.set(1.1, 1.2, 1.1);
         } else {
-          scratchObj.position.set(0, -50, 0);
-          scratchObj.scale.set(0.001, 0.001, 0.001);
+          coneScratchObj.position.set(0, -50, 0);
+          coneScratchObj.scale.set(0.001, 0.001, 0.001);
         }
-        scratchObj.updateMatrix();
-        headlightConeRef.current.setMatrixAt(i, scratchObj.matrix);
+        coneScratchObj.updateMatrix();
+        headlightConeRef.current.setMatrixAt(i, coneScratchObj.matrix);
       }
 
       tiresRef.current.instanceMatrix.needsUpdate = true;
@@ -349,6 +411,18 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
       if (lensRedRef.current.instanceColor) lensRedRef.current.instanceColor.needsUpdate = true;
       if (lensYellowRef.current.instanceColor) lensYellowRef.current.instanceColor.needsUpdate = true;
       if (lensGreenRef.current.instanceColor) lensGreenRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 4. Keep Follow-Cam target reticle locked onto the moving vehicle
+    if (reticleGroupRef.current && followedVehicleId) {
+      const target = engine.getVehicleById(followedVehicleId);
+      if (target) {
+        reticleGroupRef.current.position.set(
+          target.position.x,
+          target.position.y + 1.9,
+          target.position.z,
+        );
+      }
     }
   });
 
@@ -435,10 +509,10 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         <meshStandardMaterial color="#dbe2ea" roughness={0.25} metalness={0.88} />
       </instancedMesh>
 
-      {/* 3. Headlights & Brake Lights */}
+      {/* 3. Split Left/Right Headlight & Taillight/Blinker Pods */}
       <instancedMesh
         ref={headlightsRef}
-        args={[undefined, undefined, Math.max(1, vehicleCount)]}
+        args={[undefined, undefined, Math.max(1, vehicleCount * 2)]}
       >
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial toneMapped={false} />
@@ -446,7 +520,7 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
 
       <instancedMesh
         ref={brakeLightsRef}
-        args={[undefined, undefined, Math.max(1, vehicleCount)]}
+        args={[undefined, undefined, Math.max(1, vehicleCount * 2)]}
       >
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial toneMapped={false} />
@@ -468,52 +542,53 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         />
       </instancedMesh>
 
-      {/* 5. Traffic light poles & signal lenses */}
+      {/* 5. Traffic light poles, housings & signal lenses */}
       <instancedMesh ref={poleRef} args={[undefined, undefined, lightCount * 2]} castShadow>
         <cylinderGeometry args={[0.06, 0.08, 2.1, 6]} />
         <meshStandardMaterial color="#2d303a" roughness={0.65} metalness={0.35} />
       </instancedMesh>
+      <instancedMesh ref={housingRef} args={[undefined, undefined, lightCount * 2]} castShadow>
+        <boxGeometry args={[0.24, 0.68, 0.22]} />
+        <meshStandardMaterial color="#1b1d24" roughness={0.7} metalness={0.3} />
+      </instancedMesh>
       <instancedMesh ref={lensRedRef} args={[undefined, undefined, lightCount * 2]}>
-        <sphereGeometry args={[0.11, 8, 8]} />
+        <sphereGeometry args={[0.105, 8, 8]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={lensYellowRef} args={[undefined, undefined, lightCount * 2]}>
-        <sphereGeometry args={[0.11, 8, 8]} />
+        <sphereGeometry args={[0.105, 8, 8]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={lensGreenRef} args={[undefined, undefined, lightCount * 2]}>
-        <sphereGeometry args={[0.11, 8, 8]} />
+        <sphereGeometry args={[0.105, 8, 8]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
 
-      {/* 6. Floating Ride-Along target reticle & badge matching concept art */}
+      {/* 6. Floating Ride-Along target reticle & badge (tracked live in useFrame) */}
       {followedVehicle && (
-        <Html
+        <group
+          ref={reticleGroupRef}
           position={[
             followedVehicle.position.x,
             followedVehicle.position.y + 1.9,
             followedVehicle.position.z,
           ]}
-          center
-          distanceFactor={22}
-          zIndexRange={[10, 0]}
         >
-          <div className="pointer-events-none relative flex flex-col items-center">
-            {/* Corner bracket target reticle */}
-            <div className="relative h-11 w-14 border border-amber-400/40 bg-amber-400/10">
-              <span className="absolute -top-1 -left-1 h-2.5 w-2.5 border-t-2 border-l-2 border-amber-300" />
-              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 border-t-2 border-r-2 border-amber-300" />
-              <span className="absolute -bottom-1 -left-1 h-2.5 w-2.5 border-b-2 border-l-2 border-amber-300" />
-              <span className="absolute -bottom-1 -right-1 h-2.5 w-2.5 border-b-2 border-r-2 border-amber-300" />
+          <Html center distanceFactor={22} zIndexRange={[10, 0]}>
+            <div className="pointer-events-none relative flex flex-col items-center">
+              <div className="relative h-11 w-14 border border-amber-400/40 bg-amber-400/10">
+                <span className="absolute -top-1 -left-1 h-2.5 w-2.5 border-t-2 border-l-2 border-amber-300" />
+                <span className="absolute -top-1 -right-1 h-2.5 w-2.5 border-t-2 border-r-2 border-amber-300" />
+                <span className="absolute -bottom-1 -left-1 h-2.5 w-2.5 border-b-2 border-l-2 border-amber-300" />
+                <span className="absolute -bottom-1 -right-1 h-2.5 w-2.5 border-b-2 border-r-2 border-amber-300" />
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-stone-950/90 px-2.5 py-1 text-[11px] font-bold tracking-wider text-amber-200 shadow-xl backdrop-blur-md">
+                <span>🎯</span>
+                <span>FOLLOW: {followedVehicle.label}</span>
+              </div>
             </div>
-
-            {/* Target callout pill matching Finished_Product_Concept.jpg */}
-            <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/20 bg-stone-950/90 px-2.5 py-1 text-[11px] font-bold tracking-wider text-amber-200 shadow-xl backdrop-blur-md">
-              <span>🎯</span>
-              <span>FOLLOW: {followedVehicle.label}</span>
-            </div>
-          </div>
-        </Html>
+          </Html>
+        </group>
       )}
     </group>
   );

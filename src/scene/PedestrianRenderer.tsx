@@ -1,8 +1,26 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { WorldEngine } from '@/sim/worldEngine';
+
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  merged.computeVertexNormals();
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+function createRainUmbrellaGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
+  const handle = new THREE.CylinderGeometry(0.01, 0.01, 0.42, 5);
+  handle.translate(0, 0.21, 0);
+  geos.push(handle);
+  const canopy = new THREE.ConeGeometry(0.32, 0.14, 8);
+  canopy.translate(0, 0.44, 0);
+  geos.push(canopy);
+  return mergeAndDispose(geos);
+}
 
 interface PedestrianRendererProps {
   engine: WorldEngine;
@@ -143,6 +161,18 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
   const torsoGeo = useMemo(() => createTorsoGeometry(), []);
   const headGeo = useMemo(() => createHeadGeometry(), []);
   const hairGeo = useMemo(() => createHairCapGeometry(), []);
+  const umbrellaGeo = useMemo(() => createRainUmbrellaGeometry(), []);
+
+  useEffect(() => {
+    return () => {
+      legGeo.dispose();
+      armGeo.dispose();
+      torsoGeo.dispose();
+      headGeo.dispose();
+      hairGeo.dispose();
+      umbrellaGeo.dispose();
+    };
+  }, [legGeo, armGeo, torsoGeo, headGeo, hairGeo, umbrellaGeo]);
 
   const leftLegRef = useRef<THREE.InstancedMesh>(null);
   const rightLegRef = useRef<THREE.InstancedMesh>(null);
@@ -151,6 +181,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
   const rightArmRef = useRef<THREE.InstancedMesh>(null);
   const headRef = useRef<THREE.InstancedMesh>(null);
   const hairRef = useRef<THREE.InstancedMesh>(null);
+  const umbrellaRef = useRef<THREE.InstancedMesh>(null);
 
   // Precompute instance color Float32Arrays for every mesh
   const colorBuffers = useMemo(() => {
@@ -159,6 +190,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
     const arm = new Float32Array(count * 3);
     const head = new Float32Array(count * 3);
     const hair = new Float32Array(count * 3);
+    const umbrella = new Float32Array(count * 3);
 
     const tempColor = new THREE.Color();
 
@@ -191,9 +223,15 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
       hair[i * 3 + 0] = tempColor.r;
       hair[i * 3 + 1] = tempColor.g;
       hair[i * 3 + 2] = tempColor.b;
+
+      // Rain umbrella color
+      tempColor.set(p.umbrellaColor ?? '#e05a47');
+      umbrella[i * 3 + 0] = tempColor.r;
+      umbrella[i * 3 + 1] = tempColor.g;
+      umbrella[i * 3 + 2] = tempColor.b;
     });
 
-    return { leg, torso, arm, head, hair };
+    return { leg, torso, arm, head, hair, umbrella };
   }, [count, engine.pedestrians]);
 
   // Synchronously initialize instanceColor before the first WebGL frame renders,
@@ -218,6 +256,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
     applyColorBuffer(rightArmRef.current, colorBuffers.arm);
     applyColorBuffer(headRef.current, colorBuffers.head);
     applyColorBuffer(hairRef.current, colorBuffers.hair);
+    applyColorBuffer(umbrellaRef.current, colorBuffers.umbrella);
   }, [colorBuffers]);
 
   // Update animated pedestrian limb transforms per frame
@@ -339,6 +378,24 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
       scratchObj.scale.set(1, 1, 1);
       scratchObj.updateMatrix();
       hairRef.current.setMatrixAt(i, scratchObj.matrix);
+
+      // 8. Rain Umbrella (only visible when raining & not dining)
+      if (umbrellaRef.current) {
+        if (p.hasUmbrella) {
+          scratchObj.position.set(
+            p.position.x + cosY * 0.12,
+            p.position.y + 0.56 + bob,
+            p.position.z - sinY * 0.12,
+          );
+          scratchObj.rotation.set(0.08, p.yaw, -0.06);
+          scratchObj.scale.set(1, 1, 1);
+        } else {
+          scratchObj.position.set(0, -999, 0);
+          scratchObj.scale.set(0, 0, 0);
+        }
+        scratchObj.updateMatrix();
+        umbrellaRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
     }
 
     leftLegRef.current.instanceMatrix.needsUpdate = true;
@@ -348,6 +405,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
     rightArmRef.current.instanceMatrix.needsUpdate = true;
     headRef.current.instanceMatrix.needsUpdate = true;
     hairRef.current.instanceMatrix.needsUpdate = true;
+    if (umbrellaRef.current) umbrellaRef.current.instanceMatrix.needsUpdate = true;
   });
 
   return (
@@ -381,6 +439,11 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
       {/* Molded hair caps & baseball caps in varied colors */}
       <instancedMesh ref={hairRef} args={[hairGeo, undefined, count]} castShadow>
         <meshStandardMaterial roughness={0.72} />
+      </instancedMesh>
+
+      {/* Colorful rain umbrellas (visible during rain weather) */}
+      <instancedMesh ref={umbrellaRef} args={[umbrellaGeo, undefined, count]} castShadow>
+        <meshStandardMaterial roughness={0.62} flatShading />
       </instancedMesh>
     </group>
   );

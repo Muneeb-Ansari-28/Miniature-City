@@ -24,6 +24,8 @@ function makeVehicle(overrides: Partial<VehicleAgent>): VehicleAgent {
     status: 'driving',
     brakeLightsOn: false,
     headlightsOn: false,
+    turnSignal: 'none',
+    wheelAngle: 0,
     ...overrides,
   };
 }

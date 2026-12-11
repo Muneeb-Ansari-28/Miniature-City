@@ -19,6 +19,9 @@ export function LoadingScreen() {
   return (
     <div
       data-testid="loading-screen"
+      role="status"
+      aria-live="polite"
+      aria-busy={!isSceneReady}
       className={`fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#191724] text-stone-100 transition-opacity duration-500 ${
         isSceneReady ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}

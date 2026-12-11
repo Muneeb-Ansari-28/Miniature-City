@@ -132,11 +132,15 @@ export function createPlaygroundSlideGeometries(): SlideGeometries {
   bed.translate(0, platformH * 0.5, platformD * 0.5 + Math.cos(chuteAngle) * chuteLen * 0.5 - 0.08);
   chuteGeos.push(ensureIndexed(bed));
 
-  // Raised safety rims on both sides of chute
+  // Raised safety rims on both sides of chute (aligned parallel along the inclined chute bed)
   for (const rx of [-0.26, 0.26]) {
     const rim = new THREE.CylinderGeometry(0.035, 0.035, chuteLen, 6);
-    rim.rotateX(chuteAngle);
-    rim.translate(rx, platformH * 0.5 + 0.045, platformD * 0.5 + Math.cos(chuteAngle) * chuteLen * 0.5 - 0.08);
+    rim.rotateX(Math.PI * 0.5 + chuteAngle);
+    rim.translate(
+      rx,
+      platformH * 0.5 + 0.045,
+      platformD * 0.5 + Math.cos(chuteAngle) * chuteLen * 0.5 - 0.08,
+    );
     chuteGeos.push(ensureIndexed(rim));
   }
 
@@ -234,15 +238,21 @@ export function createSandboxGeometries(): SandboxGeometries {
   const radius = 0.88;
   const height = 0.2;
 
-  // 1. Octagonal timber perimeter rim
-  const rimOuter = new THREE.CylinderGeometry(radius, radius, height, 8, 1, true);
-  rimOuter.translate(0, height * 0.5, 0);
-  rimGeos.push(ensureIndexed(rimOuter));
+  // 1. Solid octagonal timber perimeter rim (8 closed planks so inner faces never back-face cull)
+  const sides = 8;
+  const sideLen = 2 * radius * Math.sin(Math.PI / sides) + 0.06;
+  for (let i = 0; i < sides; i++) {
+    const angle = (i / sides) * Math.PI * 2 + Math.PI / sides;
+    const wall = new THREE.BoxGeometry(sideLen, height, 0.08);
+    wall.rotateY(-angle);
+    wall.translate(Math.sin(angle) * (radius - 0.02), height * 0.5, Math.cos(angle) * (radius - 0.02));
+    rimGeos.push(ensureIndexed(wall));
 
-  // Flat seating ledge on rim top
-  const rimLedge = new THREE.CylinderGeometry(radius + 0.06, radius - 0.08, 0.035, 8, 1, true);
-  rimLedge.translate(0, height, 0);
-  rimGeos.push(ensureIndexed(rimLedge));
+    const ledge = new THREE.BoxGeometry(sideLen + 0.04, 0.035, 0.14);
+    ledge.rotateY(-angle);
+    ledge.translate(Math.sin(angle) * (radius - 0.01), height + 0.015, Math.cos(angle) * (radius - 0.01));
+    rimGeos.push(ensureIndexed(ledge));
+  }
 
   // 2. Sand mound
   const sand = new THREE.CylinderGeometry(radius - 0.06, radius - 0.06, height * 0.85, 8);
@@ -323,6 +333,7 @@ export function createSeesawGeometries(): SeesawGeometries {
     plankGeos.push(ensureIndexed(handlePost));
 
     const handleGrip = new THREE.CylinderGeometry(0.014, 0.014, 0.18, 5);
+    handleGrip.rotateX(Math.PI * 0.5);
     handleGrip.translate(endX + endSign * 0.12, endY + 0.18, 0);
     plankGeos.push(ensureIndexed(handleGrip));
   }

@@ -7,7 +7,10 @@ import type {
   PointOfInterest,
   TrafficLightState,
   Vec3,
+  WeatherMode,
 } from '@/sim/types';
+
+const UMBRELLA_COLORS = ['#e05a47', '#3f7ea6', '#e8b339', '#6e5ca8', '#3c8f73', '#d9729c'];
 
 export interface WalkNode {
   id: string;
@@ -234,12 +237,14 @@ export function spawnPedestrians(
       targetPoiId: null,
       seatIndex: null,
       dwellTimer: 0,
+      hasUmbrella: false,
+      umbrellaColor: prng.pick(UMBRELLA_COLORS),
     };
 
     // Pre-seat ~25% of initial citizens at restaurants/cafes for instant bustling ambiance
     if (i < Math.min(8, count / 3) && diningPois.length > 0) {
       const poi = diningPois[i % diningPois.length]!;
-      const seatIndex = claimAvailableSeat(poi, id);
+      const seatIndex = claimAvailableSeat(poi, id, agents);
       if (seatIndex !== null) {
         const seatPos = poi.seatingPositions[seatIndex]!;
         agent.state = 'dining';
@@ -251,6 +256,27 @@ export function spawnPedestrians(
         );
         agent.position = { ...seatPos };
         agent.yaw = Math.atan2(poi.worldPos.x - seatPos.x, poi.worldPos.z - seatPos.z);
+
+        // Anchor currentNodeId to the closest sidewalk node to this POI so diner never teleports on exit
+        let bestNodeId = agent.currentNodeId;
+        let bestDist = Infinity;
+        for (const node of graph.nodes.values()) {
+          const d = Math.hypot(
+            node.position.x - poi.entrancePos.x,
+            node.position.z - poi.entrancePos.z,
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestNodeId = node.id;
+          }
+        }
+        const anchor = graph.nodes.get(bestNodeId);
+        if (anchor) {
+          agent.currentNodeId = anchor.id;
+          agent.targetNodeId =
+            anchor.neighbors.length > 0 ? prng.pick(anchor.neighbors).toNodeId : anchor.id;
+          agent.edgeProgress = 0;
+        }
       }
     }
 
@@ -260,16 +286,34 @@ export function spawnPedestrians(
   return agents;
 }
 
-function claimAvailableSeat(poi: PointOfInterest, pedestrianId: string): number | null {
+function claimAvailableSeat(
+  poi: PointOfInterest,
+  pedestrianId: string,
+  pedestrians: PedestrianAgent[],
+): number | null {
   if (poi.occupantIds.length >= poi.capacity) return null;
   if (poi.occupantIds.includes(pedestrianId)) return null;
 
-  // Find first unoccupied seat index via a lightweight scan
   const seatCount = Math.min(poi.capacity, poi.seatingPositions.length);
   if (seatCount <= 0) return null;
 
-  const seatIdx = poi.occupantIds.length;
-  if (seatIdx >= seatCount) return null;
+  // Find first unoccupied seat index so departing diners never cause stacked seating
+  const usedSeats = new Set<number>();
+  for (let i = 0; i < pedestrians.length; i++) {
+    const other = pedestrians[i]!;
+    if (other.targetPoiId === poi.id && other.seatIndex !== null) {
+      usedSeats.add(other.seatIndex);
+    }
+  }
+
+  let seatIdx = -1;
+  for (let s = 0; s < seatCount; s++) {
+    if (!usedSeats.has(s)) {
+      seatIdx = s;
+      break;
+    }
+  }
+  if (seatIdx === -1) return null;
 
   poi.occupantIds.push(pedestrianId);
   return seatIdx;
@@ -294,13 +338,29 @@ export function stepPedestrians(
   lightMap: Map<string, TrafficLightState>,
   prng: SeededPRNG,
   dt: number,
+  weather: WeatherMode = 'clear',
+  timeOfDay = 17.5,
 ): void {
+  const isRaining = weather === 'rain';
+  // Diurnal dining multiplier: peak during lunch (11:30-14:00) and dinner (17:30-21:30)
+  const isPeakMeal =
+    (timeOfDay >= 11.5 && timeOfDay <= 14.0) || (timeOfDay >= 17.5 && timeOfDay <= 21.5);
+  const isLateNight = timeOfDay < 6.0 || timeOfDay >= 23.0;
+  const dineProb = isRaining
+    ? 0
+    : isPeakMeal
+      ? PEDESTRIAN_CONFIG.dineProbability * 1.35
+      : isLateNight
+        ? PEDESTRIAN_CONFIG.dineProbability * 0.35
+        : PEDESTRIAN_CONFIG.dineProbability;
+
   for (let i = 0; i < pedestrians.length; i++) {
     const p = pedestrians[i]!;
+    p.hasUmbrella = isRaining && p.state !== 'dining';
 
-    // 1. Dining state: sit at outdoor patio until dwellTimer expires, then vacate seat cleanly
+    // 1. Dining state: sit at outdoor patio/bench until dwellTimer expires (or rain starts)
     if (p.state === 'dining') {
-      p.dwellTimer -= dt;
+      p.dwellTimer -= isRaining ? dt * 4.0 : dt;
       if (p.dwellTimer <= 0) {
         const poi = p.targetPoiId ? poiMap.get(p.targetPoiId) : undefined;
         releaseSeat(poi, p.id);
@@ -321,7 +381,7 @@ export function stepPedestrians(
 
     // 2. Idling state: pause briefly at park/shop before resuming walk
     if (p.state === 'idling') {
-      p.dwellTimer -= dt;
+      p.dwellTimer -= isRaining ? dt * 3.0 : dt;
       if (p.dwellTimer <= 0) {
         p.state = 'walking';
       }
@@ -346,8 +406,11 @@ export function stepPedestrians(
       const light = lightMap.get(edge.intersectionId);
       if (light) {
         const vehicleSignal = getSignalForAxis(light, edge.crossAxis);
-        // Wait if perpendicular traffic has green or yellow
-        if (vehicleSignal === 'green' || vehicleSignal === 'yellow') {
+        // Only step off the curb when perpendicular traffic is strictly red AND not about to turn green
+        const aboutToFlipGreen =
+          (edge.crossAxis === 'NS' && light.phase === 'ALL_RED_TO_NS') ||
+          (edge.crossAxis === 'EW' && light.phase === 'ALL_RED_TO_EW');
+        if (vehicleSignal === 'green' || vehicleSignal === 'yellow' || aboutToFlipGreen) {
           p.state = 'waiting_crosswalk';
           p.yaw = Math.atan2(
             toNode.position.x - fromNode.position.x,
@@ -365,9 +428,10 @@ export function stepPedestrians(
     // Resume walking if light is now safe
     p.state = 'walking';
 
+    const effectiveSpeed = isRaining ? p.speed * 1.18 : p.speed;
     const edgeLen = Math.max(0.1, edge.length);
-    p.edgeProgress += (p.speed * dt) / edgeLen;
-    p.walkPhase = (p.walkPhase + dt * p.speed * 5.2) % (Math.PI * 2);
+    p.edgeProgress += (effectiveSpeed * dt) / edgeLen;
+    p.walkPhase = (p.walkPhase + dt * effectiveSpeed * 5.2) % (Math.PI * 2);
 
     if (p.edgeProgress >= 1) {
       p.currentNodeId = toNode.id;
@@ -376,16 +440,19 @@ export function stepPedestrians(
       p.position.y = toNode.position.y;
       p.position.z = toNode.position.z;
 
-      // Check if we arrived next to a restaurant/cafe/park POI
+      // Check if we arrived next to a restaurant/cafe/park/plaza POI
       if (toNode.nearbyPoiId) {
         const poi = poiMap.get(toNode.nearbyPoiId);
-        if (
+        const canSit =
           poi &&
-          (poi.category === 'restaurant' || poi.category === 'cafe') &&
+          (poi.category === 'restaurant' ||
+            poi.category === 'cafe' ||
+            poi.category === 'park' ||
+            poi.category === 'landmark') &&
           poi.occupantIds.length < poi.capacity &&
-          prng.chance(PEDESTRIAN_CONFIG.dineProbability)
-        ) {
-          const seatIdx = claimAvailableSeat(poi, p.id);
+          prng.chance(dineProb);
+        if (canSit && poi) {
+          const seatIdx = claimAvailableSeat(poi, p.id, pedestrians);
           if (seatIdx !== null) {
             const seatPos = poi.seatingPositions[seatIdx]!;
             p.state = 'dining';

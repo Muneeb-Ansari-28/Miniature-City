@@ -1,12 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import {
-  createAnimalRoster,
-  updateAnimalSim,
-  type AnimalAgent,
-} from '@/sim/animalSim';
+import type { AnimalAgent } from '@/sim/animalSim';
 import type { GeneratedCity } from '@/sim/types';
 import type { WorldEngine } from '@/sim/worldEngine';
 
@@ -221,9 +217,7 @@ function createBirdNestGeometry(): THREE.BufferGeometry {
   return mergeGeometries(geos, false)!;
 }
 
-export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
-  const animalsRef = useRef<AnimalAgent[]>([]);
-
+export function AnimalRenderer({ engine }: AnimalRendererProps) {
   const dogMeshRef = useRef<THREE.InstancedMesh>(null);
   const leashMeshRef = useRef<THREE.InstancedMesh>(null);
   const catMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -236,10 +230,20 @@ export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
   const pigeonGeo = useMemo(() => createPigeonGeometry(), []);
   const nestGeo = useMemo(() => createBirdNestGeometry(), []);
 
-  // Initialize animals roster once
-  useEffect(() => {
-    animalsRef.current = createAnimalRoster(city, engine.pedestrians);
-  }, [city, engine.pedestrians]);
+  // Pre-partition animals once from WorldEngine (zero per-frame filter allocations)
+  const { dogs, cats, pigeons, nests } = useMemo(() => {
+    const d: AnimalAgent[] = [];
+    const c: AnimalAgent[] = [];
+    const p: AnimalAgent[] = [];
+    const n: AnimalAgent[] = [];
+    for (const a of engine.animals) {
+      if (a.type === 'dog') d.push(a);
+      else if (a.type === 'cat') c.push(a);
+      else if (a.type === 'pigeon') p.push(a);
+      else if (a.type === 'bird_nest') n.push(a);
+    }
+    return { dogs: d, cats: c, pigeons: p, nests: n };
+  }, [engine.animals]);
 
   useEffect(() => {
     return () => {
@@ -251,19 +255,15 @@ export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
     };
   }, [dogGeo, leashGeo, catGeo, pigeonGeo, nestGeo]);
 
-  // Initial color application
-  useEffect(() => {
-    const animals = animalsRef.current;
-    const dogs = animals.filter((a) => a.type === 'dog');
-    const cats = animals.filter((a) => a.type === 'cat');
-    const pigeons = animals.filter((a) => a.type === 'pigeon');
-
+  // Synchronously initialize instance colors & static bird nest matrices before first paint
+  useLayoutEffect(() => {
     if (dogMeshRef.current) {
       dogs.forEach((d, i) => {
         scratchColor.set(d.color);
         dogMeshRef.current!.setColorAt(i, scratchColor);
       });
       if (dogMeshRef.current.instanceColor) dogMeshRef.current.instanceColor.needsUpdate = true;
+      (dogMeshRef.current.material as THREE.Material).needsUpdate = true;
     }
 
     if (catMeshRef.current) {
@@ -272,6 +272,7 @@ export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
         catMeshRef.current!.setColorAt(i, scratchColor);
       });
       if (catMeshRef.current.instanceColor) catMeshRef.current.instanceColor.needsUpdate = true;
+      (catMeshRef.current.material as THREE.Material).needsUpdate = true;
     }
 
     if (pigeonMeshRef.current) {
@@ -280,119 +281,10 @@ export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
         pigeonMeshRef.current!.setColorAt(i, scratchColor);
       });
       if (pigeonMeshRef.current.instanceColor) pigeonMeshRef.current.instanceColor.needsUpdate = true;
-    }
-    // Nests use embedded geometry vertex colors (twig brown bowl + pastel blue/cream eggs)
-  }, []);
-
-  useFrame(({ clock }, delta) => {
-    const t = clock.elapsedTime;
-    const dt = Math.min(delta, 0.05);
-    const animals = animalsRef.current;
-    if (animals.length === 0) return;
-
-    // Update animal sim logic (leashed dogs follow owners, pigeons hop)
-    updateAnimalSim(animals, dt, engine.pedestrians);
-
-    const dogs = animals.filter((a) => a.type === 'dog');
-    const cats = animals.filter((a) => a.type === 'cat');
-    const pigeons = animals.filter((a) => a.type === 'pigeon');
-    const nests = animals.filter((a) => a.type === 'bird_nest');
-
-    // 1. Dogs: animate walking gait / gentle breathing & tail wag
-    if (dogMeshRef.current) {
-      dogs.forEach((d, i) => {
-        const isWalking = d.state === 'walking';
-        const bounce = isWalking ? Math.abs(Math.sin(t * 9 + i * 2)) * 0.045 : Math.sin(t * 2 + i) * 0.008;
-        const roll = isWalking ? Math.sin(t * 9 + i * 2) * 0.06 : 0;
-
-        scratchObj.position.set(d.position.x, d.position.y + bounce, d.position.z);
-        scratchObj.rotation.set(0, d.rotationY, roll);
-        scratchObj.scale.set(d.scale, d.scale, d.scale);
-        scratchObj.updateMatrix();
-        dogMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      });
-      // Zero out unused instances so ghost white dogs never sit at (0, 0, 0)
-      for (let i = dogs.length; i < 6; i++) {
-        scratchObj.position.set(0, -999, 0);
-        scratchObj.scale.set(0, 0, 0);
-        scratchObj.updateMatrix();
-        dogMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      }
-      dogMeshRef.current.instanceMatrix.needsUpdate = true;
+      (pigeonMeshRef.current.material as THREE.Material).needsUpdate = true;
     }
 
-    // Leashes follow the selected owners; idle and unowned dogs have no leash instance.
-    if (leashMeshRef.current) {
-      dogs.forEach((dog, i) => {
-        const owner = dog.pedestrianOwnerId
-          ? engine.pedestrians.find((pedestrian) => pedestrian.id === dog.pedestrianOwnerId)
-          : undefined;
-        if (!owner || owner.state !== 'walking' || dog.state !== 'walking') {
-          scratchObj.position.set(0, -999, 0);
-          scratchObj.scale.set(0, 0, 0);
-        } else {
-          leashStart.set(dog.position.x, dog.position.y + 0.29, dog.position.z);
-          leashEnd.set(owner.position.x, owner.position.y + 0.58, owner.position.z);
-          leashDirection.subVectors(leashEnd, leashStart);
-          const leashLength = leashDirection.length();
-          scratchObj.position.copy(leashStart).add(leashEnd).multiplyScalar(0.5);
-          scratchObj.quaternion.setFromUnitVectors(leashUp, leashDirection.normalize());
-          scratchObj.scale.set(1, leashLength, 1);
-        }
-        scratchObj.updateMatrix();
-        leashMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      });
-      for (let i = dogs.length; i < 6; i++) {
-        scratchObj.position.set(0, -999, 0);
-        scratchObj.scale.set(0, 0, 0);
-        scratchObj.updateMatrix();
-        leashMeshRef.current.setMatrixAt(i, scratchObj.matrix);
-      }
-      leashMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-
-    // 2. Cats: subtle resting breathing and occasional tail twitch
-    if (catMeshRef.current) {
-      cats.forEach((c, i) => {
-        const breath = Math.sin(t * 1.8 + i * 1.5) * 0.006;
-        scratchObj.position.set(c.position.x, c.position.y + breath, c.position.z);
-        scratchObj.rotation.set(0, c.rotationY, 0);
-        scratchObj.scale.set(c.scale, c.scale * (1 + breath * 2), c.scale);
-        scratchObj.updateMatrix();
-        catMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      });
-      for (let i = cats.length; i < 6; i++) {
-        scratchObj.position.set(0, -999, 0);
-        scratchObj.scale.set(0, 0, 0);
-        scratchObj.updateMatrix();
-        catMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      }
-      catMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-
-    // 3. Pigeons: head-bob and playful ground hops
-    if (pigeonMeshRef.current) {
-      pigeons.forEach((p, i) => {
-        const hop = Math.sin(t * 6 + (p.hopPhase ?? 0));
-        const hopY = hop > 0.8 ? (hop - 0.8) * 0.15 : 0;
-        const bob = Math.sin(t * 9 + i * 0.7) * 0.08;
-
-        scratchObj.position.set(p.position.x, p.position.y + hopY, p.position.z);
-        scratchObj.rotation.set(bob, p.rotationY, 0);
-        scratchObj.scale.set(p.scale, p.scale, p.scale);
-        scratchObj.updateMatrix();
-        pigeonMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      });
-      for (let i = pigeons.length; i < 12; i++) {
-        scratchObj.position.set(0, -999, 0);
-        scratchObj.scale.set(0, 0, 0);
-        scratchObj.updateMatrix();
-        pigeonMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
-      }
-      pigeonMeshRef.current.instanceMatrix.needsUpdate = true;
-    }
-
-    // 4. Bird Nests: static cozy nests
+    // Upload static bird nests once (never re-uploaded in useFrame)
     if (nestMeshRef.current) {
       nests.forEach((n, i) => {
         scratchObj.position.set(n.position.x, n.position.y, n.position.z);
@@ -408,6 +300,109 @@ export function AnimalRenderer({ city, engine }: AnimalRendererProps) {
         nestMeshRef.current!.setMatrixAt(i, scratchObj.matrix);
       }
       nestMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [dogs, cats, pigeons, nests]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+
+    // 1. Dogs: animate walking gait / gentle breathing & tail wag
+    if (dogMeshRef.current) {
+      for (let i = 0; i < dogs.length; i++) {
+        const d = dogs[i]!;
+        const isWalking = d.state === 'walking';
+        const bounce = isWalking
+          ? Math.abs(Math.sin(t * 9 + i * 2)) * 0.045
+          : Math.sin(t * 2 + i) * 0.008;
+        const roll = isWalking ? Math.sin(t * 9 + i * 2) * 0.06 : 0;
+
+        scratchObj.position.set(d.position.x, d.position.y + bounce, d.position.z);
+        scratchObj.rotation.set(0, d.rotationY, roll);
+        scratchObj.scale.set(d.scale, d.scale, d.scale);
+        scratchObj.updateMatrix();
+        dogMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      for (let i = dogs.length; i < 6; i++) {
+        scratchObj.position.set(0, -999, 0);
+        scratchObj.scale.set(0, 0, 0);
+        scratchObj.updateMatrix();
+        dogMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      dogMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // Leashes follow the selected owners (O(1) lookup via engine.getPedestrianById)
+    if (leashMeshRef.current) {
+      for (let i = 0; i < dogs.length; i++) {
+        const dog = dogs[i]!;
+        const owner = dog.pedestrianOwnerId
+          ? engine.getPedestrianById(dog.pedestrianOwnerId)
+          : undefined;
+        if (!owner || owner.state === 'dining') {
+          scratchObj.position.set(0, -999, 0);
+          scratchObj.scale.set(0, 0, 0);
+        } else {
+          leashStart.set(dog.position.x, dog.position.y + 0.29, dog.position.z);
+          leashEnd.set(owner.position.x, owner.position.y + 0.58, owner.position.z);
+          leashDirection.subVectors(leashEnd, leashStart);
+          const leashLength = leashDirection.length();
+          scratchObj.position.copy(leashStart).add(leashEnd).multiplyScalar(0.5);
+          scratchObj.quaternion.setFromUnitVectors(leashUp, leashDirection.normalize());
+          scratchObj.scale.set(1, leashLength, 1);
+        }
+        scratchObj.updateMatrix();
+        leashMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      for (let i = dogs.length; i < 6; i++) {
+        scratchObj.position.set(0, -999, 0);
+        scratchObj.scale.set(0, 0, 0);
+        scratchObj.updateMatrix();
+        leashMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      leashMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // 2. Cats: subtle resting breathing and occasional tail twitch
+    if (catMeshRef.current) {
+      for (let i = 0; i < cats.length; i++) {
+        const c = cats[i]!;
+        const breath = Math.sin(t * 1.8 + i * 1.5) * 0.006;
+        scratchObj.position.set(c.position.x, c.position.y + breath, c.position.z);
+        scratchObj.rotation.set(0, c.rotationY, 0);
+        scratchObj.scale.set(c.scale, c.scale * (1 + breath * 2), c.scale);
+        scratchObj.updateMatrix();
+        catMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      for (let i = cats.length; i < 6; i++) {
+        scratchObj.position.set(0, -999, 0);
+        scratchObj.scale.set(0, 0, 0);
+        scratchObj.updateMatrix();
+        catMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      catMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // 3. Pigeons: head-bob and playful ground hops
+    if (pigeonMeshRef.current) {
+      for (let i = 0; i < pigeons.length; i++) {
+        const p = pigeons[i]!;
+        const hop = Math.sin(t * 6 + (p.hopPhase ?? 0));
+        const hopY = hop > 0.8 ? (hop - 0.8) * 0.15 : 0;
+        const bob = Math.sin(t * 9 + i * 0.7) * 0.08;
+
+        scratchObj.position.set(p.position.x, p.position.y + hopY, p.position.z);
+        scratchObj.rotation.set(bob, p.rotationY, 0);
+        scratchObj.scale.set(p.scale, p.scale, p.scale);
+        scratchObj.updateMatrix();
+        pigeonMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      for (let i = pigeons.length; i < 12; i++) {
+        scratchObj.position.set(0, -999, 0);
+        scratchObj.scale.set(0, 0, 0);
+        scratchObj.updateMatrix();
+        pigeonMeshRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
+      pigeonMeshRef.current.instanceMatrix.needsUpdate = true;
     }
   });
 

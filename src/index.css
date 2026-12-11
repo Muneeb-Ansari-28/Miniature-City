@@ -27,7 +27,11 @@ input[type='range'].city-slider {
   height: 4px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.2);
-  outline: none;
+}
+
+input[type='range'].city-slider:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 4px;
 }
 
 input[type='range'].city-slider::-webkit-slider-thumb {

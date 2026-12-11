@@ -12,6 +12,9 @@ class CityAudioManager {
   private birdGain: GainNode | null = null;
   private birdTimer: ReturnType<typeof setTimeout> | null = null;
   private isEnabled = false;
+  private isPaused = false;
+  private volume = 0.7;
+  private isNight = false;
   private weather: WeatherMode = 'clear';
 
   private initContext(): void {
@@ -93,12 +96,22 @@ class CityAudioManager {
       const panner = ctx.createStereoPanner();
 
       oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(2400 + Math.random() * 500, startAt);
-      oscillator.frequency.exponentialRampToValueAtTime(3300 + Math.random() * 500, startAt + 0.055);
-      oscillator.frequency.exponentialRampToValueAtTime(1900 + Math.random() * 300, startAt + 0.19);
-      envelope.gain.setValueAtTime(0.0001, startAt);
-      envelope.gain.exponentialRampToValueAtTime(0.07, startAt + 0.025);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.21);
+      if (this.isNight) {
+        // Gentle evening cricket trill
+        oscillator.frequency.setValueAtTime(4200 + Math.random() * 250, startAt);
+        oscillator.frequency.setValueAtTime(4350 + Math.random() * 200, startAt + 0.06);
+        envelope.gain.setValueAtTime(0.0001, startAt);
+        envelope.gain.exponentialRampToValueAtTime(0.03, startAt + 0.02);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.14);
+      } else {
+        // Daytime bird chirp
+        oscillator.frequency.setValueAtTime(2400 + Math.random() * 500, startAt);
+        oscillator.frequency.exponentialRampToValueAtTime(3300 + Math.random() * 500, startAt + 0.055);
+        oscillator.frequency.exponentialRampToValueAtTime(1900 + Math.random() * 300, startAt + 0.19);
+        envelope.gain.setValueAtTime(0.0001, startAt);
+        envelope.gain.exponentialRampToValueAtTime(0.07, startAt + 0.025);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.21);
+      }
       panner.pan.value = (Math.random() - 0.5) * 1.2;
 
       oscillator.connect(envelope);
@@ -113,16 +126,51 @@ class CityAudioManager {
 
   setEnabled(enabled: boolean): void {
     this.isEnabled = enabled;
-    if (enabled) {
+    if (enabled && !this.isPaused) {
       this.initContext();
       if (this.ctx?.state === 'suspended') {
         void this.ctx.resume();
       }
       this.scheduleBirdChirp();
-    } else if (this.birdTimer !== null) {
-      clearTimeout(this.birdTimer);
-      this.birdTimer = null;
+    } else {
+      if (this.birdTimer !== null) {
+        clearTimeout(this.birdTimer);
+        this.birdTimer = null;
+      }
+      if (this.ctx?.state === 'running' && !enabled) {
+        void this.ctx.suspend();
+      }
     }
+    this.syncGains();
+  }
+
+  setPaused(paused: boolean): void {
+    this.isPaused = paused;
+    if (!this.ctx) return;
+    if (paused || !this.isEnabled) {
+      if (this.birdTimer !== null) {
+        clearTimeout(this.birdTimer);
+        this.birdTimer = null;
+      }
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      }
+    } else if (this.isEnabled) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      this.scheduleBirdChirp();
+    }
+    this.syncGains();
+  }
+
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.syncGains();
+  }
+
+  setTimeOfDay(hour: number): void {
+    this.isNight = hour < 6.5 || hour >= 18.5;
     this.syncGains();
   }
 
@@ -134,7 +182,9 @@ class CityAudioManager {
   private syncGains(): void {
     if (!this.ctx || !this.masterGain || !this.cityGain || !this.rainGain) return;
     const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(this.isEnabled ? 0.28 : 0.0, now, 0.25);
+    const active = this.isEnabled && !this.isPaused;
+    this.masterGain.gain.setTargetAtTime(active ? 0.36 * this.volume : 0.0, now, 0.25);
+    this.cityGain.gain.setTargetAtTime(this.isNight ? 0.18 : 0.35, now, 0.4);
     this.rainGain.gain.setTargetAtTime(this.weather === 'rain' ? 0.55 : 0.0, now, 0.35);
     this.birdGain?.gain.setTargetAtTime(this.weather === 'rain' ? 0.07 : 0.16, now, 0.4);
   }

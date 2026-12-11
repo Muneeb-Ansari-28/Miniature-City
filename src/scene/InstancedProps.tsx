@@ -26,6 +26,52 @@ interface InstancedPropsComponentProps {
 
 const scratchObj = new THREE.Object3D();
 const scratchColor = new THREE.Color();
+const TREE_SPECIES_LIST: readonly TreeSpecies[] = ['oak', 'pine', 'sakura', 'willow'];
+
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+/**
+ * Builds a grounded wooden park bench with 4 legs, slatted seat, and backrest (base at y = 0).
+ */
+function createBenchGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
+  // Seat plank
+  const seat = new THREE.BoxGeometry(1.12, 0.06, 0.42);
+  seat.translate(0, 0.34, 0);
+  geos.push(seat);
+  // Slatted backrest
+  const back = new THREE.BoxGeometry(1.12, 0.28, 0.055);
+  back.rotateX(-0.16);
+  back.translate(0, 0.52, -0.18);
+  geos.push(back);
+  // 4 Legs touching ground at y = 0
+  for (const lx of [-0.46, 0.46]) {
+    for (const lz of [-0.15, 0.15]) {
+      const leg = new THREE.BoxGeometry(0.06, 0.34, 0.06);
+      leg.translate(lx, 0.17, lz);
+      geos.push(leg);
+    }
+  }
+  return mergeAndDispose(geos);
+}
+
+/**
+ * Builds a grounded patio umbrella with central pole reaching the ground (base at y = 0).
+ */
+function createUmbrellaGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
+  const pole = new THREE.CylinderGeometry(0.028, 0.032, 1.32, 6);
+  pole.translate(0, 0.66, 0);
+  geos.push(pole);
+  const canopy = new THREE.ConeGeometry(0.88, 0.36, 8);
+  canopy.translate(0, 1.38, 0);
+  geos.push(canopy);
+  return mergeAndDispose(geos);
+}
 
 /**
  * Builds a detailed telephone / utility pole geometry (wooden mast, crossarm, insulators, transformer).
@@ -136,16 +182,29 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
     return res;
   }, [layout.trees]);
 
-  const treeRefs = {
-    oak: { trunk: useRef<THREE.InstancedMesh>(null), canopy: useRef<THREE.InstancedMesh>(null) },
-    pine: { trunk: useRef<THREE.InstancedMesh>(null), canopy: useRef<THREE.InstancedMesh>(null) },
-    sakura: { trunk: useRef<THREE.InstancedMesh>(null), canopy: useRef<THREE.InstancedMesh>(null) },
-    willow: { trunk: useRef<THREE.InstancedMesh>(null), canopy: useRef<THREE.InstancedMesh>(null) },
-  };
+  const oakTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const oakCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const pineTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const pineCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const sakuraTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const sakuraCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const willowTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const willowCanopyRef = useRef<THREE.InstancedMesh>(null);
+
+  const treeRefs = useMemo(
+    () => ({
+      oak: { trunk: oakTrunkRef, canopy: oakCanopyRef },
+      pine: { trunk: pineTrunkRef, canopy: pineCanopyRef },
+      sakura: { trunk: sakuraTrunkRef, canopy: sakuraCanopyRef },
+      willow: { trunk: willowTrunkRef, canopy: willowCanopyRef },
+    }),
+    [],
+  );
 
   const lampPostRef = useRef<THREE.InstancedMesh>(null);
   const lampGlobeRef = useRef<THREE.InstancedMesh>(null);
   const lampConeRef = useRef<THREE.InstancedMesh>(null);
+  const lampPoolRef = useRef<THREE.InstancedMesh>(null);
   const benchRef = useRef<THREE.InstancedMesh>(null);
   const tableRef = useRef<THREE.InstancedMesh>(null);
   const umbrellaRef = useRef<THREE.InstancedMesh>(null);
@@ -163,9 +222,12 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
 
   const lampGlobeMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const lampConeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const lampPoolMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
   // Pre-compiled combined geometries
   const poleGeo = useMemo(() => createTelephonePoleGeometry(), []);
+  const benchGeo = useMemo(() => createBenchGeometry(), []);
+  const umbrellaGeo = useMemo(() => createUmbrellaGeometry(), []);
   const hydrantGeo = useMemo(() => createHydrantGeometry(), []);
   const trashGeo = useMemo(() => createTrashCanGeometry(), []);
   const coneGeo = useMemo(() => createTrafficConeGeometry(), []);
@@ -210,6 +272,8 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
         treeSpeciesGeos[s].canopyGeometry.dispose();
       });
       poleGeo.dispose();
+      benchGeo.dispose();
+      umbrellaGeo.dispose();
       hydrantGeo.dispose();
       trashGeo.dispose();
       coneGeo.dispose();
@@ -225,6 +289,8 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
   }, [
     treeSpeciesGeos,
     poleGeo,
+    benchGeo,
+    umbrellaGeo,
     hydrantGeo,
     trashGeo,
     coneGeo,
@@ -283,16 +349,25 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
         scratchObj.position.set(l.position.x, l.position.y + 1.25, l.position.z);
         scratchObj.updateMatrix();
         lampConeRef.current!.setMatrixAt(i, scratchObj.matrix);
+
+        if (lampPoolRef.current) {
+          scratchObj.position.set(l.position.x, l.position.y + 0.02, l.position.z);
+          scratchObj.rotation.set(-Math.PI * 0.5, 0, 0);
+          scratchObj.updateMatrix();
+          lampPoolRef.current.setMatrixAt(i, scratchObj.matrix);
+          scratchObj.rotation.set(0, 0, 0);
+        }
       });
       lampPostRef.current.instanceMatrix.needsUpdate = true;
       lampGlobeRef.current.instanceMatrix.needsUpdate = true;
       lampConeRef.current.instanceMatrix.needsUpdate = true;
+      if (lampPoolRef.current) lampPoolRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // 4. Park benches
+    // 4. Park benches (base at y = 0)
     if (benchRef.current) {
       layout.benches.forEach((b, i) => {
-        scratchObj.position.set(b.position.x, b.position.y + 0.25, b.position.z);
+        scratchObj.position.set(b.position.x, b.position.y, b.position.z);
         scratchObj.rotation.set(0, b.rotationY, 0);
         scratchObj.scale.set(1, 1, 1);
         scratchObj.updateMatrix();
@@ -313,10 +388,10 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
       tableRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // 6. Patio umbrellas
+    // 6. Patio umbrellas (pole base at y = 0)
     if (umbrellaRef.current) {
       layout.umbrellas.forEach((u, i) => {
-        scratchObj.position.set(u.position.x, u.position.y + 1.35, u.position.z);
+        scratchObj.position.set(u.position.x, u.position.y, u.position.z);
         scratchObj.rotation.set(0, u.rotationY, 0);
         scratchObj.scale.set(1, 1, 1);
         scratchObj.updateMatrix();
@@ -464,7 +539,11 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
     }
   }, [
     layout,
+    treesBySpecies,
+    treeRefs,
     poleGeo,
+    benchGeo,
+    umbrellaGeo,
     hydrantGeo,
     trashGeo,
     coneGeo,
@@ -482,15 +561,20 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
     const emissive = engine.atmosphere.emissiveStrength;
 
     if (lampGlobeMatRef.current) {
-      lampGlobeMatRef.current.emissiveIntensity = 0.4 + emissive * 3.2;
+      lampGlobeMatRef.current.emissiveIntensity = 0.25 + emissive * 3.2;
     }
-    if (lampConeMatRef.current) {
+    if (lampConeRef.current && lampConeMatRef.current) {
+      lampConeRef.current.visible = emissive > 0.04;
       lampConeMatRef.current.opacity = emissive * 0.16;
     }
+    if (lampPoolRef.current && lampPoolMatRef.current) {
+      lampPoolRef.current.visible = emissive > 0.04;
+      lampPoolMatRef.current.opacity = emissive * 0.22;
+    }
 
-    // Species-specific wind sway
-    const speciesList: TreeSpecies[] = ['oak', 'pine', 'sakura', 'willow'];
-    for (const sp of speciesList) {
+    // Species-specific wind sway (zero per-frame array allocations)
+    for (let s = 0; s < TREE_SPECIES_LIST.length; s++) {
+      const sp = TREE_SPECIES_LIST[s]!;
       const list = treesBySpecies[sp];
       const canopyMesh = treeRefs[sp].canopy.current;
       if (!canopyMesh || list.length === 0) continue;
@@ -634,10 +718,20 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
           side={THREE.DoubleSide}
         />
       </instancedMesh>
+      <instancedMesh ref={lampPoolRef} args={[undefined, undefined, layout.lamps.length]}>
+        <circleGeometry args={[1.35, 14]} />
+        <meshBasicMaterial
+          ref={lampPoolMatRef}
+          color="#ffcf75"
+          transparent
+          opacity={0.16}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </instancedMesh>
 
-      {/* Park Benches */}
-      <instancedMesh ref={benchRef} args={[undefined, undefined, layout.benches.length]} castShadow>
-        <boxGeometry args={[1.1, 0.36, 0.44]} />
+      {/* Park Benches (with legs and backrest) */}
+      <instancedMesh ref={benchRef} args={[benchGeo, undefined, layout.benches.length]} castShadow receiveShadow>
         <meshStandardMaterial color="#7a4c33" roughness={0.85} />
       </instancedMesh>
 
@@ -647,9 +741,8 @@ export function InstancedProps({ city, engine }: InstancedPropsComponentProps) {
         <meshStandardMaterial color="#b38155" roughness={0.78} />
       </instancedMesh>
 
-      {/* Colorful Patio Umbrellas */}
-      <instancedMesh ref={umbrellaRef} args={[undefined, undefined, layout.umbrellas.length]} castShadow>
-        <coneGeometry args={[0.88, 0.36, 8]} />
+      {/* Colorful Patio Umbrellas (with grounded central pole) */}
+      <instancedMesh ref={umbrellaRef} args={[umbrellaGeo, undefined, layout.umbrellas.length]} castShadow>
         <meshStandardMaterial roughness={0.7} flatShading />
       </instancedMesh>
 
