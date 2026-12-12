@@ -36,6 +36,12 @@ export const TREE_SPECIES_PALETTES: Record<TreeSpecies, SpeciesPalette> = {
 /**
  * Ensures geometry is indexed before merging to prevent BufferGeometryUtils mismatches.
  */
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
 function ensureIndexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!geo.index) {
     const pos = geo.getAttribute('position');
@@ -98,8 +104,8 @@ function createOakTree(): TreeMeshData {
   canopyGeos.push(ensureIndexed(lobeTop));
 
   return {
-    trunkGeometry: mergeGeometries(trunkGeos, false)!,
-    canopyGeometry: mergeGeometries(canopyGeos, false)!,
+    trunkGeometry: mergeAndDispose(trunkGeos),
+    canopyGeometry: mergeAndDispose(canopyGeos),
     species: 'oak',
   };
 }
@@ -131,8 +137,8 @@ function createPineTree(): TreeMeshData {
   }
 
   return {
-    trunkGeometry: mergeGeometries(trunkGeos, false)!,
-    canopyGeometry: mergeGeometries(canopyGeos, false)!,
+    trunkGeometry: mergeAndDispose(trunkGeos),
+    canopyGeometry: mergeAndDispose(canopyGeos),
     species: 'pine',
   };
 }
@@ -200,8 +206,8 @@ function createSakuraTree(): TreeMeshData {
   canopyGeos.push(ensureIndexed(cloudBack));
 
   return {
-    trunkGeometry: mergeGeometries(trunkGeos, false)!,
-    canopyGeometry: mergeGeometries(canopyGeos, false)!,
+    trunkGeometry: mergeAndDispose(trunkGeos),
+    canopyGeometry: mergeAndDispose(canopyGeos),
     species: 'sakura',
   };
 }
@@ -234,8 +240,8 @@ function createWillowTree(): TreeMeshData {
   }
 
   return {
-    trunkGeometry: mergeGeometries(trunkGeos, false)!,
-    canopyGeometry: mergeGeometries(canopyGeos, false)!,
+    trunkGeometry: mergeAndDispose(trunkGeos),
+    canopyGeometry: mergeAndDispose(canopyGeos),
     species: 'willow',
   };
 }

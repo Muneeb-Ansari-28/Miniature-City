@@ -39,8 +39,37 @@ const HAIR_CAP_COLORS = [
   '#2e5339', // Forest green beanie
 ] as const;
 
+function paintVertexMultiplier(
+  geo: THREE.BufferGeometry,
+  r: number,
+  g: number,
+  b: number,
+): THREE.BufferGeometry {
+  const count = geo.getAttribute('position').count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createToteBagGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
+  const bag = new THREE.BoxGeometry(0.05, 0.17, 0.15);
+  bag.translate(0, -0.14, 0);
+  geos.push(bag);
+  const handle = new THREE.TorusGeometry(0.038, 0.008, 4, 8, Math.PI);
+  handle.rotateY(Math.PI * 0.5);
+  handle.translate(0, -0.055, 0);
+  geos.push(handle);
+  return mergeAndDispose(geos);
+}
+
 /**
- * Creates high-detail leg geometry with shoe foot base.
+ * Creates high-detail leg geometry with dark shoe foot contrast.
  * Pivot point is at the hip (y = 0) for natural swinging stride.
  */
 function createLegGeometry(): THREE.BufferGeometry {
@@ -49,20 +78,18 @@ function createLegGeometry(): THREE.BufferGeometry {
   // Trouser leg extending downwards from hip
   const trouser = new THREE.BoxGeometry(0.075, 0.28, 0.08);
   trouser.translate(0, -0.14, 0);
-  geos.push(trouser);
+  geos.push(paintVertexMultiplier(trouser, 1.0, 1.0, 1.0));
 
   // Dark shoe foot extending forward
   const shoe = new THREE.BoxGeometry(0.08, 0.055, 0.12);
   shoe.translate(0, -0.27, 0.02);
-  geos.push(shoe);
+  geos.push(paintVertexMultiplier(shoe, 0.28, 0.26, 0.28));
 
-  const merged = mergeGeometries(geos, false)!;
-  merged.computeVertexNormals();
-  return merged;
+  return mergeAndDispose(geos);
 }
 
 /**
- * Creates stylized arm with hand at the wrist.
+ * Creates stylized arm with skin-toned hand contrast at the wrist.
  * Pivot point is at the shoulder (y = 0) for natural arm swing.
  */
 function createArmGeometry(): THREE.BufferGeometry {
@@ -78,13 +105,11 @@ function createArmGeometry(): THREE.BufferGeometry {
   hand.translate(0, -0.23, 0);
   geos.push(hand);
 
-  const merged = mergeGeometries(geos, false)!;
-  merged.computeVertexNormals();
-  return merged;
+  return mergeAndDispose(geos);
 }
 
 /**
- * Creates stylized torso with collar and mini backpack.
+ * Creates stylized torso with collar and dark-accent mini backpack.
  */
 function createTorsoGeometry(): THREE.BufferGeometry {
   const geos: THREE.BufferGeometry[] = [];
@@ -92,56 +117,56 @@ function createTorsoGeometry(): THREE.BufferGeometry {
   // Main shirt / jacket body
   const chest = new THREE.BoxGeometry(0.24, 0.26, 0.15);
   chest.translate(0, 0, 0);
-  geos.push(chest);
+  geos.push(paintVertexMultiplier(chest, 1.0, 1.0, 1.0));
 
   // Collar / neck base
   const collar = new THREE.CylinderGeometry(0.05, 0.055, 0.05, 8);
   collar.translate(0, 0.14, 0);
-  geos.push(collar);
+  geos.push(paintVertexMultiplier(collar, 1.15, 1.15, 1.15));
 
-  // Cute backpack on the back
+  // Contrasting backpack on the back
   const backpack = new THREE.BoxGeometry(0.18, 0.20, 0.08);
   backpack.translate(0, 0.01, -0.10);
-  geos.push(backpack);
+  geos.push(paintVertexMultiplier(backpack, 0.52, 0.48, 0.54));
 
-  const merged = mergeGeometries(geos, false)!;
-  merged.computeVertexNormals();
-  return merged;
+  return mergeAndDispose(geos);
 }
 
 /**
- * Creates rounded stylized head.
+ * Creates rounded stylized head with subtle dark eyes.
  */
 function createHeadGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
   const head = new THREE.SphereGeometry(0.09, 10, 8);
-  head.computeVertexNormals();
-  return head;
+  geos.push(paintVertexMultiplier(head, 1.0, 1.0, 1.0));
+
+  for (const ex of [-0.032, 0.032]) {
+    const eye = new THREE.SphereGeometry(0.014, 5, 5);
+    eye.translate(ex, 0.01, 0.082);
+    geos.push(paintVertexMultiplier(eye, 0.14, 0.12, 0.14));
+  }
+  return mergeAndDispose(geos);
 }
 
 /**
- * Creates stylized hair cap / baseball cap with visor brim.
+ * Creates stylized hair cap / baseball cap with shaded visor brim.
  */
 function createHairCapGeometry(): THREE.BufferGeometry {
   const geos: THREE.BufferGeometry[] = [];
 
-  // Hair dome covering top and sides
   const dome = new THREE.SphereGeometry(0.098, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
   dome.translate(0, 0.01, 0);
-  geos.push(dome);
+  geos.push(paintVertexMultiplier(dome, 1.0, 1.0, 1.0));
 
-  // Hair volume / fringe on the sides & back
   const backFringe = new THREE.BoxGeometry(0.19, 0.08, 0.16);
   backFringe.translate(0, -0.01, -0.02);
-  geos.push(backFringe);
+  geos.push(paintVertexMultiplier(backFringe, 0.92, 0.92, 0.92));
 
-  // Front visor brim giving that trendy street cap look
   const visor = new THREE.BoxGeometry(0.14, 0.02, 0.08);
   visor.translate(0, 0.01, 0.10);
-  geos.push(visor);
+  geos.push(paintVertexMultiplier(visor, 0.72, 0.72, 0.76));
 
-  const merged = mergeGeometries(geos, false)!;
-  merged.computeVertexNormals();
-  return merged;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -162,6 +187,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
   const headGeo = useMemo(() => createHeadGeometry(), []);
   const hairGeo = useMemo(() => createHairCapGeometry(), []);
   const umbrellaGeo = useMemo(() => createRainUmbrellaGeometry(), []);
+  const bagGeo = useMemo(() => createToteBagGeometry(), []);
 
   useEffect(() => {
     return () => {
@@ -171,8 +197,9 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
       headGeo.dispose();
       hairGeo.dispose();
       umbrellaGeo.dispose();
+      bagGeo.dispose();
     };
-  }, [legGeo, armGeo, torsoGeo, headGeo, hairGeo, umbrellaGeo]);
+  }, [legGeo, armGeo, torsoGeo, headGeo, hairGeo, umbrellaGeo, bagGeo]);
 
   const leftLegRef = useRef<THREE.InstancedMesh>(null);
   const rightLegRef = useRef<THREE.InstancedMesh>(null);
@@ -182,6 +209,7 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
   const headRef = useRef<THREE.InstancedMesh>(null);
   const hairRef = useRef<THREE.InstancedMesh>(null);
   const umbrellaRef = useRef<THREE.InstancedMesh>(null);
+  const bagRef = useRef<THREE.InstancedMesh>(null);
 
   // Precompute instance color Float32Arrays for every mesh
   const colorBuffers = useMemo(() => {
@@ -396,6 +424,24 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
         scratchObj.updateMatrix();
         umbrellaRef.current.setMatrixAt(i, scratchObj.matrix);
       }
+
+      // 9. Shopping / Tote Bag on ~25% of walking citizens (when not holding an umbrella)
+      if (bagRef.current) {
+        if (isWalking && !p.hasUmbrella && i % 4 === 0) {
+          scratchObj.position.set(
+            armRx + cosY * 0.03,
+            shoulderY - 0.21,
+            armRz - sinY * 0.03,
+          );
+          scratchObj.rotation.set(armR * 0.6, p.yaw, 0);
+          scratchObj.scale.set(1, 1, 1);
+        } else {
+          scratchObj.position.set(0, -999, 0);
+          scratchObj.scale.set(0, 0, 0);
+        }
+        scratchObj.updateMatrix();
+        bagRef.current.setMatrixAt(i, scratchObj.matrix);
+      }
     }
 
     leftLegRef.current.instanceMatrix.needsUpdate = true;
@@ -406,44 +452,50 @@ export function PedestrianRenderer({ engine }: PedestrianRendererProps) {
     headRef.current.instanceMatrix.needsUpdate = true;
     hairRef.current.instanceMatrix.needsUpdate = true;
     if (umbrellaRef.current) umbrellaRef.current.instanceMatrix.needsUpdate = true;
+    if (bagRef.current) bagRef.current.instanceMatrix.needsUpdate = true;
   });
 
   return (
     <group name="pedestrians">
-      {/* Articulated Left & Right legs with shoes */}
+      {/* Articulated Left & Right legs with dark shoe accents */}
       <instancedMesh ref={leftLegRef} args={[legGeo, undefined, count]} castShadow>
-        <meshStandardMaterial roughness={0.82} />
+        <meshStandardMaterial vertexColors roughness={0.82} />
       </instancedMesh>
       <instancedMesh ref={rightLegRef} args={[legGeo, undefined, count]} castShadow>
-        <meshStandardMaterial roughness={0.82} />
+        <meshStandardMaterial vertexColors roughness={0.82} />
       </instancedMesh>
 
-      {/* Torso with collar and mini backpack */}
+      {/* Torso with collar and contrasting mini backpack */}
       <instancedMesh ref={torsoRef} args={[torsoGeo, undefined, count]} castShadow>
-        <meshStandardMaterial roughness={0.75} />
+        <meshStandardMaterial vertexColors roughness={0.75} />
       </instancedMesh>
 
       {/* Articulated swinging Left & Right arms with hands */}
-      <instancedMesh ref={leftArmRef} args={[armGeo, undefined, count]} castShadow>
+      <instancedMesh ref={leftArmRef} args={[armGeo, undefined, count]}>
         <meshStandardMaterial roughness={0.78} />
       </instancedMesh>
-      <instancedMesh ref={rightArmRef} args={[armGeo, undefined, count]} castShadow>
+      <instancedMesh ref={rightArmRef} args={[armGeo, undefined, count]}>
         <meshStandardMaterial roughness={0.78} />
       </instancedMesh>
 
-      {/* Stylized rounded head */}
+      {/* Stylized rounded head with facial eye contrast */}
       <instancedMesh ref={headRef} args={[headGeo, undefined, count]} castShadow>
-        <meshStandardMaterial roughness={0.68} />
+        <meshStandardMaterial vertexColors roughness={0.68} />
       </instancedMesh>
 
-      {/* Molded hair caps & baseball caps in varied colors */}
-      <instancedMesh ref={hairRef} args={[hairGeo, undefined, count]} castShadow>
-        <meshStandardMaterial roughness={0.72} />
+      {/* Molded hair caps & baseball caps with shaded visors */}
+      <instancedMesh ref={hairRef} args={[hairGeo, undefined, count]}>
+        <meshStandardMaterial vertexColors roughness={0.72} />
       </instancedMesh>
 
       {/* Colorful rain umbrellas (visible during rain weather) */}
-      <instancedMesh ref={umbrellaRef} args={[umbrellaGeo, undefined, count]} castShadow>
+      <instancedMesh ref={umbrellaRef} args={[umbrellaGeo, undefined, count]}>
         <meshStandardMaterial roughness={0.62} flatShading />
+      </instancedMesh>
+
+      {/* Craft tote shopping bags on walking citizens */}
+      <instancedMesh ref={bagRef} args={[bagGeo, undefined, count]}>
+        <meshStandardMaterial color="#d8b98f" roughness={0.85} />
       </instancedMesh>
     </group>
   );

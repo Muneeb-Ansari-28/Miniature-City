@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
 function ensureIndexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!geo.index) {
     const pos = geo.getAttribute('position');
@@ -33,7 +39,7 @@ export function createManholeGeometry(): THREE.BufferGeometry {
   hub.translate(0, 0.036, 0);
   geos.push(ensureIndexed(hub));
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -72,7 +78,7 @@ export function createStormDrainGeometry(): THREE.BufferGeometry {
     geos.push(ensureIndexed(bar));
   }
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -116,7 +122,7 @@ export function createNewspaperBoxGeometry(): THREE.BufferGeometry {
   handle.translate(0, boxY + 0.12, boxD * 0.5 + 0.04);
   geos.push(ensureIndexed(handle));
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -156,7 +162,7 @@ export function createWallAcUnitGeometry(): THREE.BufferGeometry {
     geos.push(ensureIndexed(bracketV));
   }
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -221,7 +227,7 @@ export function createRooftopWaterTowerGeometry(): THREE.BufferGeometry {
     geos.push(ensureIndexed(rung));
   }
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }
 
 /**
@@ -261,5 +267,5 @@ export function createClotheslineGeometry(): THREE.BufferGeometry {
     geos.push(ensureIndexed(cloth));
   }
 
-  return mergeGeometries(geos, false)!;
+  return mergeAndDispose(geos);
 }

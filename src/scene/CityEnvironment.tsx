@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { WorldEngine } from '@/sim/worldEngine';
 import { useCityStore } from '@/store/useCityStore';
 
@@ -58,7 +59,7 @@ const SKY_FRAGMENT_SHADER = `
 export function CityEnvironment({ engine }: CityEnvironmentProps) {
   const weather = useCityStore((s) => s.weather);
   const highQuality = useCityStore((s) => s.highQuality);
-  const { scene } = useThree();
+  const { gl, scene } = useThree();
 
   const sunLightRef = useRef<THREE.DirectionalLight>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight>(null);
@@ -175,6 +176,25 @@ export function CityEnvironment({ engine }: CityEnvironmentProps) {
     }
   }, [weather, rainSeeds, splashSeeds]);
 
+  // Bake a zero-network procedural IBL environment map once so car glass, chrome, and wet rain
+  // puddles reflect soft studio sky highlights without external HDR downloads or runtime draw calls
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmrem.dispose();
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.55;
+
+    return () => {
+      if (scene.environment === envRT.texture) {
+        scene.environment = null;
+      }
+      envRT.dispose();
+    };
+  }, [gl, scene]);
+
   useEffect(() => {
     return () => {
       skyMaterial.dispose();
@@ -243,6 +263,10 @@ export function CityEnvironment({ engine }: CityEnvironmentProps) {
         Math.min(1.05, atm.ambientIntensity + 0.1) * (isRain ? 0.9 : 1.0);
       hemiLightRef.current.color.set(atm.skyHorizonColor);
     }
+
+    // Scale PBR environment reflections so daytime glass/chrome shines and nighttime stays moody
+    const dayFactor = 1 - atm.emissiveStrength;
+    scene.environmentIntensity = dayFactor * 0.22 + (isRain ? 0.08 : 0.035);
 
     // Animate falling rain streaks & ground splash rings
     if (rainRef.current && isRain) {
@@ -324,8 +348,8 @@ export function CityEnvironment({ engine }: CityEnvironmentProps) {
         intensity={engine.atmosphere.sunIntensity}
         color={engine.atmosphere.sunColor}
         castShadow={highQuality}
-        shadow-mapSize-width={highQuality ? 2048 : 1024}
-        shadow-mapSize-height={highQuality ? 2048 : 1024}
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
         shadow-camera-near={5}
         shadow-camera-far={115}
         shadow-camera-left={-32}

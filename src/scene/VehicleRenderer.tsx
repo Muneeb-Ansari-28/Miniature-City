@@ -13,6 +13,8 @@ interface VehicleRendererProps {
 }
 
 const scratchObj = new THREE.Object3D();
+const bodyScratchObj = new THREE.Object3D();
+bodyScratchObj.rotation.order = 'YXZ';
 const wheelScratchObj = new THREE.Object3D();
 wheelScratchObj.rotation.order = 'YXZ';
 const coneScratchObj = new THREE.Object3D();
@@ -42,6 +44,29 @@ const WHEEL_SIGNS: readonly [number, number][] = [
 
 const VEHICLE_TYPES: readonly VehicleType[] = ['sedan', 'taxi', 'compact', 'van', 'bus'];
 
+function createContactShadowTexture(size = 64): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ny = (y / (size - 1)) * 2 - 1;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / (size - 1)) * 2 - 1;
+      const d = Math.hypot(nx, ny);
+      const alpha = Math.max(0, 1 - d * d);
+      const aByte = Math.round(alpha * alpha * 165);
+      const idx = (y * size + x) * 4;
+      data[idx] = 10;
+      data[idx + 1] = 10;
+      data[idx + 2] = 18;
+      data[idx + 3] = aByte;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 interface TypeGroup {
   type: VehicleType;
   items: { vehicleIndex: number; typeIndex: number; vehicle: VehicleAgent }[];
@@ -64,8 +89,9 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
   const lightCount = engine.trafficLights.length;
 
   const geometries = useMemo(() => buildAllVehicleGeometries(), []);
+  const contactShadowTex = useMemo(() => createContactShadowTexture(64), []);
 
-  // Dispose all procedural vehicle geometries on unmount
+  // Dispose all procedural vehicle geometries & shadow decal texture on unmount
   useEffect(() => {
     return () => {
       VEHICLE_TYPES.forEach((t) => {
@@ -77,8 +103,9 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
       });
       geometries.wheel.tire.dispose();
       geometries.wheel.hubcap.dispose();
+      contactShadowTex.dispose();
     };
-  }, [geometries]);
+  }, [geometries, contactShadowTex]);
 
   // Partition vehicles by type
   const typeGroups = useMemo(() => {
@@ -123,18 +150,17 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
   };
 
   const taxiSignRef = useRef<THREE.InstancedMesh>(null);
+  const busSignRef = useRef<THREE.InstancedMesh>(null);
+  const contactShadowRef = useRef<THREE.InstancedMesh>(null);
   const tiresRef = useRef<THREE.InstancedMesh>(null);
   const hubcapsRef = useRef<THREE.InstancedMesh>(null);
-  const headlightsRef = useRef<THREE.InstancedMesh>(null);
-  const brakeLightsRef = useRef<THREE.InstancedMesh>(null);
+  const lightPodsRef = useRef<THREE.InstancedMesh>(null);
   const headlightConeRef = useRef<THREE.InstancedMesh>(null);
 
   // Traffic lights & reticle
   const poleRef = useRef<THREE.InstancedMesh>(null);
   const housingRef = useRef<THREE.InstancedMesh>(null);
-  const lensRedRef = useRef<THREE.InstancedMesh>(null);
-  const lensYellowRef = useRef<THREE.InstancedMesh>(null);
-  const lensGreenRef = useRef<THREE.InstancedMesh>(null);
+  const signalLensesRef = useRef<THREE.InstancedMesh>(null);
   const reticleGroupRef = useRef<THREE.Group>(null);
 
   const polePlacements = useMemo(() => {
@@ -173,7 +199,7 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
       }
     });
 
-    if (poleRef.current && lensRedRef.current && lensYellowRef.current && lensGreenRef.current) {
+    if (poleRef.current && signalLensesRef.current) {
       polePlacements.forEach((p, i) => {
         scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 1.05, p.z);
         scratchObj.rotation.set(0, p.axis === 'NS' ? 0 : Math.PI / 2, 0);
@@ -189,21 +215,19 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
 
         scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 2.08, p.z);
         scratchObj.updateMatrix();
-        lensRedRef.current!.setMatrixAt(i, scratchObj.matrix);
+        signalLensesRef.current!.setMatrixAt(i * 3 + 0, scratchObj.matrix);
 
         scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 1.88, p.z);
         scratchObj.updateMatrix();
-        lensYellowRef.current!.setMatrixAt(i, scratchObj.matrix);
+        signalLensesRef.current!.setMatrixAt(i * 3 + 1, scratchObj.matrix);
 
         scratchObj.position.set(p.x, SIDEWALK_HEIGHT + 1.68, p.z);
         scratchObj.updateMatrix();
-        lensGreenRef.current!.setMatrixAt(i, scratchObj.matrix);
+        signalLensesRef.current!.setMatrixAt(i * 3 + 2, scratchObj.matrix);
       });
       poleRef.current.instanceMatrix.needsUpdate = true;
       if (housingRef.current) housingRef.current.instanceMatrix.needsUpdate = true;
-      lensRedRef.current.instanceMatrix.needsUpdate = true;
-      lensYellowRef.current.instanceMatrix.needsUpdate = true;
-      lensGreenRef.current.instanceMatrix.needsUpdate = true;
+      signalLensesRef.current.instanceMatrix.needsUpdate = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typeGroups, polePlacements]);
@@ -225,17 +249,27 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
       if (bodyMesh && glassMesh && chromeMesh && group.items.length > 0) {
         for (let k = 0; k < group.items.length; k++) {
           const v = group.items[k]!.vehicle;
-          scratchObj.position.set(v.position.x, v.position.y, v.position.z);
-          scratchObj.rotation.set(0, v.yaw, 0);
-          scratchObj.scale.set(1, 1, 1);
-          scratchObj.updateMatrix();
+          // Subtle suspension pitch: nose-dive when braking, mild squat when cruising from low speed
+          const pitch =
+            v.status === 'braking'
+              ? 0.028
+              : v.status === 'driving' && v.speed > 0.3 && v.speed < v.maxSpeed * 0.55
+                ? -0.015
+                : 0;
+          bodyScratchObj.position.set(v.position.x, v.position.y, v.position.z);
+          bodyScratchObj.rotation.set(pitch, v.yaw, 0);
+          bodyScratchObj.scale.set(1, 1, 1);
+          bodyScratchObj.updateMatrix();
 
-          bodyMesh.setMatrixAt(k, scratchObj.matrix);
-          glassMesh.setMatrixAt(k, scratchObj.matrix);
-          chromeMesh.setMatrixAt(k, scratchObj.matrix);
+          bodyMesh.setMatrixAt(k, bodyScratchObj.matrix);
+          glassMesh.setMatrixAt(k, bodyScratchObj.matrix);
+          chromeMesh.setMatrixAt(k, bodyScratchObj.matrix);
 
           if (t === 'taxi' && taxiSignRef.current) {
-            taxiSignRef.current.setMatrixAt(k, scratchObj.matrix);
+            taxiSignRef.current.setMatrixAt(k, bodyScratchObj.matrix);
+          }
+          if (t === 'bus' && busSignRef.current) {
+            busSignRef.current.setMatrixAt(k, bodyScratchObj.matrix);
           }
         }
         bodyMesh.instanceMatrix.needsUpdate = true;
@@ -244,15 +278,17 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         if (t === 'taxi' && taxiSignRef.current) {
           taxiSignRef.current.instanceMatrix.needsUpdate = true;
         }
+        if (t === 'bus' && busSignRef.current) {
+          busSignRef.current.instanceMatrix.needsUpdate = true;
+        }
       }
     });
 
-    // 2. Update 4 wheels (tires + hubcaps), headlights, brake lights, and cones for each vehicle
+    // 2. Update 4 wheels (tires + hubcaps), light pods, and cones for each vehicle
     if (
       tiresRef.current &&
       hubcapsRef.current &&
-      headlightsRef.current &&
-      brakeLightsRef.current &&
+      lightPodsRef.current &&
       headlightConeRef.current
     ) {
       for (let i = 0; i < vehicles.length; i++) {
@@ -331,6 +367,7 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
             ((isLeft && v.turnSignal === 'left') || (!isLeft && v.turnSignal === 'right'));
 
           // Front pod
+          const frontIdx = i * 4 + side;
           scratchObj.position.set(
             v.position.x + cosY * sx + sinY * frontLightZ,
             v.position.y + frontLightY,
@@ -339,9 +376,9 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
           scratchObj.rotation.set(0, v.yaw, 0);
           scratchObj.scale.set(podW, 0.11, 0.08);
           scratchObj.updateMatrix();
-          headlightsRef.current.setMatrixAt(i * 2 + side, scratchObj.matrix);
-          headlightsRef.current.setColorAt(
-            i * 2 + side,
+          lightPodsRef.current.setMatrixAt(frontIdx, scratchObj.matrix);
+          lightPodsRef.current.setColorAt(
+            frontIdx,
             blinkerActive
               ? COLOR_BLINKER_ON
               : v.headlightsOn || isNight
@@ -350,6 +387,7 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
           );
 
           // Rear taillight / brake / blinker pod
+          const rearIdx = i * 4 + 2 + side;
           scratchObj.position.set(
             v.position.x + cosY * sx + sinY * rearLightZ,
             v.position.y + rearLightY,
@@ -358,9 +396,9 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
           scratchObj.rotation.set(0, v.yaw, 0);
           scratchObj.scale.set(podW, 0.11, 0.08);
           scratchObj.updateMatrix();
-          brakeLightsRef.current.setMatrixAt(i * 2 + side, scratchObj.matrix);
-          brakeLightsRef.current.setColorAt(
-            i * 2 + side,
+          lightPodsRef.current.setMatrixAt(rearIdx, scratchObj.matrix);
+          lightPodsRef.current.setColorAt(
+            rearIdx,
             blinkerActive
               ? COLOR_BLINKER_ON
               : v.brakeLightsOn
@@ -387,30 +425,44 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         }
         coneScratchObj.updateMatrix();
         headlightConeRef.current.setMatrixAt(i, coneScratchObj.matrix);
+
+        // Grounded soft oval contact shadow beneath vehicle chassis
+        if (contactShadowRef.current) {
+          coneScratchObj.position.set(v.position.x, 0.042, v.position.z);
+          coneScratchObj.rotation.set(-Math.PI / 2, v.yaw, 0);
+          coneScratchObj.scale.set(wdx * 2.7, v.length * 1.18, 1);
+          coneScratchObj.updateMatrix();
+          contactShadowRef.current.setMatrixAt(i, coneScratchObj.matrix);
+        }
       }
 
       tiresRef.current.instanceMatrix.needsUpdate = true;
       hubcapsRef.current.instanceMatrix.needsUpdate = true;
-      headlightsRef.current.instanceMatrix.needsUpdate = true;
-      brakeLightsRef.current.instanceMatrix.needsUpdate = true;
+      lightPodsRef.current.instanceMatrix.needsUpdate = true;
       headlightConeRef.current.instanceMatrix.needsUpdate = true;
-      if (headlightsRef.current.instanceColor) headlightsRef.current.instanceColor.needsUpdate = true;
-      if (brakeLightsRef.current.instanceColor) brakeLightsRef.current.instanceColor.needsUpdate = true;
+      if (contactShadowRef.current) contactShadowRef.current.instanceMatrix.needsUpdate = true;
+      if (lightPodsRef.current.instanceColor) lightPodsRef.current.instanceColor.needsUpdate = true;
     }
 
-    // 3. Update intersection signal lenses
-    if (lensRedRef.current && lensYellowRef.current && lensGreenRef.current) {
+    // 3. Update intersection signal lenses (Red, Yellow, Green in single instanced mesh)
+    if (signalLensesRef.current) {
       for (let i = 0; i < polePlacements.length; i++) {
         const p = polePlacements[i]!;
         const light = engine.trafficLights[p.lightIndex]!;
         const color = p.axis === 'NS' ? light.nsLight : light.ewLight;
-        lensRedRef.current.setColorAt(i, color === 'red' ? COLOR_RED_ON : COLOR_RED_OFF);
-        lensYellowRef.current.setColorAt(i, color === 'yellow' ? COLOR_YELLOW_ON : COLOR_YELLOW_OFF);
-        lensGreenRef.current.setColorAt(i, color === 'green' ? COLOR_GREEN_ON : COLOR_GREEN_OFF);
+        signalLensesRef.current.setColorAt(i * 3 + 0, color === 'red' ? COLOR_RED_ON : COLOR_RED_OFF);
+        signalLensesRef.current.setColorAt(
+          i * 3 + 1,
+          color === 'yellow' ? COLOR_YELLOW_ON : COLOR_YELLOW_OFF,
+        );
+        signalLensesRef.current.setColorAt(
+          i * 3 + 2,
+          color === 'green' ? COLOR_GREEN_ON : COLOR_GREEN_OFF,
+        );
       }
-      if (lensRedRef.current.instanceColor) lensRedRef.current.instanceColor.needsUpdate = true;
-      if (lensYellowRef.current.instanceColor) lensYellowRef.current.instanceColor.needsUpdate = true;
-      if (lensGreenRef.current.instanceColor) lensGreenRef.current.instanceColor.needsUpdate = true;
+      if (signalLensesRef.current.instanceColor) {
+        signalLensesRef.current.instanceColor.needsUpdate = true;
+      }
     }
 
     // 4. Keep Follow-Cam target reticle locked onto the moving vehicle
@@ -466,24 +518,26 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
             <instancedMesh
               ref={glassRefs[t]}
               args={[pack.glass, undefined, count]}
-              castShadow
               onClick={(e) => handleVehicleTypeClick(t, e)}
             >
               <meshStandardMaterial color="#1a2536" roughness={0.12} metalness={0.82} />
             </instancedMesh>
 
             {/* Polished chrome bumpers, grille, side mirrors */}
-            <instancedMesh ref={chromeRefs[t]} args={[pack.chrome, undefined, count]} castShadow>
+            <instancedMesh ref={chromeRefs[t]} args={[pack.chrome, undefined, count]}>
               <meshStandardMaterial color="#e8ecf2" roughness={0.16} metalness={0.92} />
             </instancedMesh>
 
-            {/* Taxi illuminated roof sign */}
-            {t === 'taxi' && pack.roofSign && (
-              <instancedMesh ref={taxiSignRef} args={[pack.roofSign, undefined, count]}>
+            {/* Taxi & Bus illuminated roof / destination signs */}
+            {(t === 'taxi' || t === 'bus') && pack.roofSign && (
+              <instancedMesh
+                ref={t === 'taxi' ? taxiSignRef : busSignRef}
+                args={[pack.roofSign, undefined, count]}
+              >
                 <meshStandardMaterial
-                  color="#fff2a6"
-                  emissive="#ffca38"
-                  emissiveIntensity={2.8}
+                  color={t === 'taxi' ? '#fff2a6' : '#ffd280'}
+                  emissive={t === 'taxi' ? '#ffca38' : '#ff9f1c'}
+                  emissiveIntensity={2.6}
                   toneMapped={false}
                 />
               </instancedMesh>
@@ -492,11 +546,24 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         );
       })}
 
+      {/* Soft grounded contact shadow ovals under every vehicle */}
+      <instancedMesh
+        ref={contactShadowRef}
+        args={[undefined, undefined, Math.max(1, vehicleCount)]}
+      >
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial
+          map={contactShadowTex}
+          transparent
+          opacity={0.75}
+          depthWrite={false}
+        />
+      </instancedMesh>
+
       {/* 2. Detailed 4 wheels per vehicle (rubber tires + silver hubcaps) */}
       <instancedMesh
         ref={tiresRef}
         args={[geometries.wheel.tire, undefined, Math.max(1, vehicleCount * 4)]}
-        castShadow
       >
         <meshStandardMaterial color="#1c1d22" roughness={0.92} />
       </instancedMesh>
@@ -504,23 +571,14 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
       <instancedMesh
         ref={hubcapsRef}
         args={[geometries.wheel.hubcap, undefined, Math.max(1, vehicleCount * 4)]}
-        castShadow
       >
         <meshStandardMaterial color="#dbe2ea" roughness={0.25} metalness={0.88} />
       </instancedMesh>
 
-      {/* 3. Split Left/Right Headlight & Taillight/Blinker Pods */}
+      {/* 3. Consolidated Left/Right Front Headlight & Rear Taillight/Blinker Pods */}
       <instancedMesh
-        ref={headlightsRef}
-        args={[undefined, undefined, Math.max(1, vehicleCount * 2)]}
-      >
-        <boxGeometry args={[1, 1, 1]} />
-        <meshBasicMaterial toneMapped={false} />
-      </instancedMesh>
-
-      <instancedMesh
-        ref={brakeLightsRef}
-        args={[undefined, undefined, Math.max(1, vehicleCount * 2)]}
+        ref={lightPodsRef}
+        args={[undefined, undefined, Math.max(1, vehicleCount * 4)]}
       >
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial toneMapped={false} />
@@ -547,19 +605,11 @@ export function VehicleRenderer({ engine }: VehicleRendererProps) {
         <cylinderGeometry args={[0.06, 0.08, 2.1, 6]} />
         <meshStandardMaterial color="#2d303a" roughness={0.65} metalness={0.35} />
       </instancedMesh>
-      <instancedMesh ref={housingRef} args={[undefined, undefined, lightCount * 2]} castShadow>
+      <instancedMesh ref={housingRef} args={[undefined, undefined, lightCount * 2]}>
         <boxGeometry args={[0.24, 0.68, 0.22]} />
         <meshStandardMaterial color="#1b1d24" roughness={0.7} metalness={0.3} />
       </instancedMesh>
-      <instancedMesh ref={lensRedRef} args={[undefined, undefined, lightCount * 2]}>
-        <sphereGeometry args={[0.105, 8, 8]} />
-        <meshBasicMaterial toneMapped={false} />
-      </instancedMesh>
-      <instancedMesh ref={lensYellowRef} args={[undefined, undefined, lightCount * 2]}>
-        <sphereGeometry args={[0.105, 8, 8]} />
-        <meshBasicMaterial toneMapped={false} />
-      </instancedMesh>
-      <instancedMesh ref={lensGreenRef} args={[undefined, undefined, lightCount * 2]}>
+      <instancedMesh ref={signalLensesRef} args={[undefined, undefined, lightCount * 6]}>
         <sphereGeometry args={[0.105, 8, 8]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>

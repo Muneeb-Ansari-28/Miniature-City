@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { AdaptiveDpr } from '@react-three/drei';
 import * as THREE from 'three';
 import { CAMERA_CONFIG, CAMERA_PRESETS } from '@/config/constants';
 import { AnimalRenderer } from '@/scene/AnimalRenderer';
@@ -14,20 +15,67 @@ import { PostFX } from '@/scene/PostFX';
 import { VehicleRenderer } from '@/scene/VehicleRenderer';
 import { defaultWorldEngine, type WorldEngine } from '@/sim/worldEngine';
 import { useCityStore } from '@/store/useCityStore';
+import { registerScreenshotHandler } from '@/utils/screenshotBridge';
 
 interface SimulationBridgeProps {
   engine: WorldEngine;
 }
 
 /**
- * Steps the headless WorldEngine inside `useFrame` without triggering React state updates,
- * and updates `window.__CITY_STATS__` for automated Playwright perf tests and the PerfOverlay.
+ * Steps the headless WorldEngine inside `useFrame`, synchronizes single-pass ACES tone mapping,
+ * registers zero-copy on-demand screenshot capture, and measures true main-camera scene draw calls
+ * & triangles (unmasked by EffectComposer passes) on `window.__CITY_STATS__`.
  */
 function SimulationBridge({ engine }: SimulationBridgeProps) {
-  const { gl } = useThree();
+  const { gl, scene, camera } = useThree();
+  const highQuality = useCityStore((s) => s.highQuality);
   const fpsAccRef = useRef({ frames: 0, elapsed: 0, fps: 60 });
+  const sceneRenderStatsRef = useRef({ calls: 0, triangles: 0 });
   const clockSyncAccRef = useRef(0);
   const readyMarkedRef = useRef(false);
+
+  // Eliminate double ACES ToneMapping: EffectComposer owns tone mapping when highQuality is ON;
+  // WebGLRenderer owns ACESFilmicToneMapping when highQuality is OFF.
+  useEffect(() => {
+    gl.toneMapping = highQuality ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = 1.06;
+  }, [gl, highQuality]);
+
+  // Measure true main-camera scene draw calls & triangles without EffectComposer/N8AO pass overwriting
+  useEffect(() => {
+    const prevAfter = scene.onAfterRender;
+
+    scene.onAfterRender = (renderer, s, cam, geometry, material, group) => {
+      if (cam === camera) {
+        const passCalls = renderer.info.render.calls;
+        const passTris = renderer.info.render.triangles;
+        if (passCalls > sceneRenderStatsRef.current.calls) {
+          sceneRenderStatsRef.current.calls = passCalls;
+        }
+        if (passTris > sceneRenderStatsRef.current.triangles) {
+          sceneRenderStatsRef.current.triangles = passTris;
+        }
+      }
+      prevAfter?.call(scene, renderer, s, cam, geometry, material, group);
+    };
+
+    return () => {
+      scene.onAfterRender = prevAfter;
+    };
+  }, [scene, camera]);
+
+  // Register synchronous on-demand PNG capture so preserveDrawingBuffer stays false
+  useEffect(() => {
+    registerScreenshotHandler(() => {
+      const prevTone = gl.toneMapping;
+      gl.toneMapping = THREE.ACESFilmicToneMapping;
+      gl.render(scene, camera);
+      const url = gl.domElement.toDataURL('image/png');
+      gl.toneMapping = prevTone;
+      return url;
+    });
+    return () => registerScreenshotHandler(null);
+  }, [gl, scene, camera]);
 
   useFrame((_, delta) => {
     const state = useCityStore.getState();
@@ -66,9 +114,15 @@ function SimulationBridge({ engine }: SimulationBridgeProps) {
 
     const stats = window.__CITY_STATS__;
     if (stats) {
+      const measuredCalls = sceneRenderStatsRef.current.calls || gl.info.render.calls;
+      const measuredTris = sceneRenderStatsRef.current.triangles || gl.info.render.triangles;
+      if (measuredCalls > 0) {
+        stats.drawCalls = measuredCalls;
+        stats.triangles = measuredTris;
+      }
+      sceneRenderStatsRef.current.calls = 0;
+      sceneRenderStatsRef.current.triangles = 0;
       stats.fps = acc.fps;
-      stats.drawCalls = gl.info.render.calls;
-      stats.triangles = gl.info.render.triangles;
       stats.geometries = gl.info.memory.geometries;
       stats.textures = gl.info.memory.textures;
       stats.activeVehicles = engine.vehicles.length;
@@ -97,7 +151,6 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
   const overview = CAMERA_PRESETS.overview;
 
   useEffect(() => {
-    // Initialize default telemetry immediately so readers always see a valid contract
     window.__CITY_STATS__ = {
       fps: 60,
       drawCalls: 0,
@@ -110,7 +163,6 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
     };
   }, [engine]);
 
-  // Clean up WebGL context listeners on unmount
   useEffect(() => {
     return () => {
       const dom = canvasDomRef.current as (HTMLCanvasElement & {
@@ -125,6 +177,7 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
       <Canvas
         shadows={highQuality}
         dpr={highQuality ? [1, 2] : [1, 1.25]}
+        performance={{ min: 0.6 }}
         camera={{
           fov: CAMERA_CONFIG.fov,
           near: CAMERA_CONFIG.near,
@@ -133,9 +186,9 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
         }}
         gl={{
           antialias: true,
-          preserveDrawingBuffer: true,
+          preserveDrawingBuffer: false,
           powerPreference: 'high-performance',
-          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMapping: THREE.NoToneMapping,
         }}
         onPointerMissed={() => clearSelection()}
         onCreated={({ gl }) => {
@@ -158,6 +211,7 @@ export function CityCanvas({ engine = defaultWorldEngine }: CityCanvasProps) {
           };
         }}
       >
+        <AdaptiveDpr />
         <SimulationBridge engine={engine} />
         <CityEnvironment engine={engine} />
         <CityTerrain city={engine.city} />

@@ -8,8 +8,11 @@ import {
   createSeesawGeometries,
   createGardenAmenitiesGeometries,
 } from '@/scene/procedural/playgroundFactory';
+import { createMasonryTextures } from '@/scene/procedural/surfaceMaterials';
 
 export interface BuildingSharedMaterials {
+  vertexWallMat: THREE.MeshStandardMaterial;
+  vertexAccentMat: THREE.MeshStandardMaterial;
   litWindowWarm: THREE.MeshStandardMaterial;
   litWindowAmber: THREE.MeshStandardMaterial;
   litWindowPeach: THREE.MeshStandardMaterial;
@@ -52,7 +55,20 @@ export interface BuildingSharedMaterials {
 }
 
 export function createBuildingSharedMaterials(): BuildingSharedMaterials {
+  const masonry = createMasonryTextures(128);
   return {
+    vertexWallMat: new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      bumpMap: masonry.plasterBumpMap,
+      bumpScale: 0.014,
+    }),
+    vertexAccentMat: new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.73,
+      bumpMap: masonry.paverBumpMap,
+      bumpScale: 0.018,
+    }),
     litWindowWarm: new THREE.MeshStandardMaterial({
       color: '#ffe099',
       emissive: '#ff9e24',
@@ -142,27 +158,44 @@ export function createBuildingSharedMaterials(): BuildingSharedMaterials {
     }),
     waterMat: (() => {
       const mat = new THREE.MeshStandardMaterial({
-        color: '#00d0ec',
+        color: '#05cde8',
         emissive: '#0369a1',
-        emissiveIntensity: 0.55,
+        emissiveIntensity: 0.58,
         roughness: 0.03,
-        metalness: 0.2,
+        metalness: 0.24,
         transparent: true,
-        opacity: 0.90,
+        opacity: 0.91,
       });
       mat.userData = { uTime: { value: 0 } };
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = mat.userData.uTime;
         shader.vertexShader = `
           uniform float uTime;
+          varying vec3 vLocalWaterPos;
           ${shader.vertexShader}
         `.replace(
           '#include <begin_vertex>',
           `
           #include <begin_vertex>
+          vLocalWaterPos = position;
           float dist = length(position.xz);
           float ripple = sin(dist * 18.0 - uTime * 4.6) * 0.016 * smoothstep(1.40, 0.25, dist);
           transformed.y += ripple;
+          `,
+        );
+        shader.fragmentShader = `
+          uniform float uTime;
+          varying vec3 vLocalWaterPos;
+          ${shader.fragmentShader}
+        `.replace(
+          '#include <dithering_fragment>',
+          `
+          float c1 = sin(vLocalWaterPos.x * 14.0 + uTime * 3.1) * cos(vLocalWaterPos.z * 14.0 - uTime * 2.7);
+          float c2 = sin((vLocalWaterPos.x + vLocalWaterPos.z) * 19.0 - uTime * 4.2);
+          float caustic = smoothstep(0.35, 0.95, (c1 + c2) * 0.5 + 0.5) * 0.22;
+          float rim = smoothstep(0.88, 1.18, length(vLocalWaterPos.xz)) * 0.18;
+          gl_FragColor.rgb += vec3(0.55, 0.92, 1.0) * (caustic + rim);
+          #include <dithering_fragment>
           `,
         );
       };
@@ -223,13 +256,45 @@ export function createBuildingSharedMaterials(): BuildingSharedMaterials {
       transparent: true,
       opacity: 0.88,
     }),
-    waterFlow: new THREE.MeshStandardMaterial({
-      color: '#45c8e0',
-      roughness: 0.05,
-      metalness: 0.1,
-      transparent: true,
-      opacity: 0.75,
-    }),
+    waterFlow: (() => {
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#52d3eb',
+        emissive: '#0c7bb3',
+        emissiveIntensity: 0.35,
+        roughness: 0.05,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.78,
+      });
+      mat.userData = { uTime: { value: 0 } };
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = mat.userData.uTime;
+        shader.vertexShader = `
+          varying vec3 vFlowPos;
+          ${shader.vertexShader}
+        `.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          vFlowPos = position;
+          `,
+        );
+        shader.fragmentShader = `
+          uniform float uTime;
+          varying vec3 vFlowPos;
+          ${shader.fragmentShader}
+        `.replace(
+          '#include <dithering_fragment>',
+          `
+          float streak = sin(vFlowPos.y * 26.0 + uTime * 14.0 + vFlowPos.x * 12.0);
+          float foam = smoothstep(0.55, 0.98, streak) * 0.26;
+          gl_FragColor.rgb += vec3(0.85, 0.98, 1.0) * foam;
+          #include <dithering_fragment>
+          `,
+        );
+      };
+      return mat;
+    })(),
     ketchupRed: new THREE.MeshStandardMaterial({
       color: '#c92a2a',
       roughness: 0.25,
@@ -312,6 +377,30 @@ function makeCyl(
   return geo;
 }
 
+function paintVerticalGradientVertexColors(
+  geo: THREE.BufferGeometry,
+  hexColor: string,
+  minY: number,
+  maxY: number,
+  bottomShade = 0.84,
+  topShade = 1.04,
+): THREE.BufferGeometry {
+  const base = new THREE.Color(hexColor);
+  const pos = geo.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
+  const span = Math.max(0.1, maxY - minY);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = Math.max(0, Math.min(1, (y - minY) / span));
+    const shade = bottomShade + (topShade - bottomShade) * t;
+    colors[i * 3] = Math.min(1, base.r * shade);
+    colors[i * 3 + 1] = Math.min(1, base.g * shade);
+    colors[i * 3 + 2] = Math.min(1, base.b * shade);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
 function addMergedBucket(
   group: THREE.Group,
   geos: THREE.BufferGeometry[],
@@ -320,14 +409,15 @@ function addMergedBucket(
   receiveShadow: boolean,
 ): void {
   if (geos.length === 0) return;
-  // Ensure consistent index presence across all geometries to prevent BufferGeometryUtils mismatch
   const hasIndex = geos.some((g) => g.index !== null);
   const hasNonIndex = geos.some((g) => g.index === null);
-  const preparedGeos =
-    hasIndex && hasNonIndex ? geos.map((g) => (g.index ? g.toNonIndexed() : g)) : geos;
-  const merged = preparedGeos.length === 1 ? preparedGeos[0]! : mergeGeometries(preparedGeos, false);
-  if (geos.length > 1) {
-    for (const g of geos) g.dispose();
+  const converted = hasIndex && hasNonIndex;
+  const preparedGeos = converted ? geos.map((g) => (g.index ? g.toNonIndexed() : g)) : geos;
+  const merged =
+    preparedGeos.length === 1 ? preparedGeos[0]!.clone() : mergeGeometries(preparedGeos, false);
+  for (const g of geos) g.dispose();
+  if (converted) {
+    for (const pg of preparedGeos) pg.dispose();
   }
   if (!merged) return;
   const mesh = new THREE.Mesh(merged, material);
@@ -382,12 +472,20 @@ export function buildProceduralLotMesh(
       addMergedBucket(group, [slide.chute], mats.slideRed, true, true);
       addMergedBucket(group, [slide.roof], mats.canopyYellow, true, true);
 
-      // Swing Set at (0.95, 0.32, 0.65)
+      // Swing Set at (0.95, 0.32, 0.65) with kinetic pendulum swing seats pivoted at top crossbeam (y = 1.95)
       const swing = createSwingSetGeometries();
       swing.frame.translate(0.95, 0.32, 0.65);
-      swing.seats.translate(0.95, 0.32, 0.65);
       addMergedBucket(group, [swing.frame], mats.woodDeck, true, true);
-      addMergedBucket(group, [swing.seats], mats.rubberSeat, true, true);
+
+      swing.seats.translate(0, -1.95, 0);
+      const swingPivot = new THREE.Group();
+      swingPivot.position.set(0.95, 0.32 + 1.95, 0.65);
+      swingPivot.userData = { kineticType: 'swing' };
+      const swingSeatMesh = new THREE.Mesh(swing.seats, mats.rubberSeat);
+      swingSeatMesh.castShadow = true;
+      swingSeatMesh.receiveShadow = true;
+      swingPivot.add(swingSeatMesh);
+      group.add(swingPivot);
 
       // Octagonal Sandbox at (-0.95, 0.32, 1.25)
       const sandbox = createSandboxGeometries();
@@ -800,17 +898,8 @@ export function buildProceduralLotMesh(
   const depth = isRamen ? 3.3 : isRestaurant ? 3.6 : 4.45;
   const zOffset = isRestaurant ? -0.55 : 0;
 
-  const facadeMat = isAptBalcony
-    ? mats.brickWarm
-    : new THREE.MeshStandardMaterial({
-        color: lot.baseColor ?? '#d6bca2',
-        roughness: 0.76,
-      });
-
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: lot.accentColor ?? '#543b2e',
-    roughness: 0.72,
-  });
+  const facadeColorHex = isAptBalcony ? '#a85842' : (lot.baseColor ?? '#d6bca2');
+  const accentColorHex = lot.accentColor ?? '#543b2e';
 
   // Geometry buckets for single-draw-call merging per material
   const facadeGeos: THREE.BufferGeometry[] = [];
@@ -824,11 +913,29 @@ export function buildProceduralLotMesh(
   const awningBGeos: THREE.BufferGeometry[] = [];
   const lanternGeos: THREE.BufferGeometry[] = [];
 
-  // 1. BASE BUILDING MASS
-  facadeGeos.push(makeBox(width, height, depth, 0, 0.18 + height / 2, zOffset));
+  // 1. BASE BUILDING MASS (baked with vertical AO shading + per-lot palette vertex colors)
+  facadeGeos.push(
+    paintVerticalGradientVertexColors(
+      makeBox(width, height, depth, 0, 0.18 + height / 2, zOffset),
+      facadeColorHex,
+      0.18,
+      0.18 + height,
+      0.84,
+      1.04,
+    ),
+  );
 
   // Storefront base plinth
-  accentGeos.push(makeBox(width + 0.1, 1.25, depth + 0.1, 0, 0.18 + 0.625, zOffset));
+  accentGeos.push(
+    paintVerticalGradientVertexColors(
+      makeBox(width + 0.1, 1.25, depth + 0.1, 0, 0.18 + 0.625, zOffset),
+      accentColorHex,
+      0.18,
+      0.18 + 1.25,
+      0.85,
+      1.02,
+    ),
+  );
 
   // Roof parapet rim & dark gravel deck
   trimGeos.push(
@@ -893,15 +1000,33 @@ export function buildProceduralLotMesh(
     }
   }
 
-  // 3. STOREFRONT LEVEL DISPLAY WINDOWS & ENTRANCES
+  // 3. STOREFRONT LEVEL DISPLAY WINDOWS & RECESSED ARCHITECTURAL ENTRANCES
+  const frontEntryZ = zOffset + depth / 2 + 0.06;
   if (isRestaurant || isBurgerDiner || lot.style === 'corner_shop') {
-    // Warm glowing main storefront display window
+    // Warm glowing main storefront display window + recessed entry door on right bay
     litWindowGeos.push(
-      makeBox(width * 0.74, 0.88, 0.08, 0, 0.18 + 0.68, zOffset + depth / 2 + 0.08),
+      makeBox(width * 0.54, 0.88, 0.08, -width * 0.14, 0.18 + 0.68, frontEntryZ + 0.02),
+      makeBox(0.62, 0.22, 0.07, width * 0.27, 0.18 + 1.02, frontEntryZ + 0.02), // Glowing transom above door
+    );
+    woodTrimGeos.push(makeBox(0.64, 0.86, 0.07, width * 0.27, 0.18 + 0.45, frontEntryZ + 0.01));
+    metalGeos.push(makeBox(0.04, 0.14, 0.04, width * 0.27 - 0.2, 0.18 + 0.45, frontEntryZ + 0.06));
+    trimGeos.push(
+      makeBox(width * 0.82, 0.08, 0.16, 0, 0.18 + 0.22, frontEntryZ + 0.06),
+      makeBox(width * 0.82, 0.1, 0.18, 0, 0.18 + 1.16, frontEntryZ + 0.06),
+      makeBox(0.84, 0.06, 0.28, width * 0.27, 0.21, frontEntryZ + 0.14), // Entry threshold step
+    );
+  } else {
+    // Residential / Commercial lobby entrance with stone surround, transom & brass handle
+    woodTrimGeos.push(makeBox(0.76, 0.94, 0.08, 0, 0.18 + 0.48, frontEntryZ));
+    litWindowGeos.push(makeBox(0.72, 0.22, 0.07, 0, 0.18 + 1.06, frontEntryZ + 0.01));
+    metalGeos.push(
+      makeBox(0.035, 0.15, 0.04, 0.22, 0.18 + 0.48, frontEntryZ + 0.06),
+      makeBox(0.98, 0.07, 0.34, 0, 0.18 + 1.22, frontEntryZ + 0.15), // Lobby entry canopy
     );
     trimGeos.push(
-      makeBox(width * 0.78, 0.08, 0.16, 0, 0.18 + 0.22, zOffset + depth / 2 + 0.12),
-      makeBox(width * 0.78, 0.1, 0.16, 0, 0.18 + 1.15, zOffset + depth / 2 + 0.12),
+      makeBox(0.96, 0.08, 0.3, 0, 0.21, frontEntryZ + 0.14),
+      makeBox(0.1, 1.18, 0.14, -0.44, 0.18 + 0.6, frontEntryZ + 0.04),
+      makeBox(0.1, 1.18, 0.14, 0.44, 0.18 + 0.6, frontEntryZ + 0.04),
     );
   }
 
@@ -992,103 +1117,94 @@ export function buildProceduralLotMesh(
     }
   }
 
-  // 7. ROOFTOP PROPS & HERO BILBOARDS
+  // 7. ROOFTOP PROPS & KINETIC HERO BILLBOARDS
 
-  // A. Giant 3D Ceramic Coffee Cup (on Balcony Apartment)
+  // A. Giant 3D Ceramic Coffee Cup (on Balcony Apartment — gently rotating hero sculpture)
   if (lot.rooftopProp === 'coffee_cup' || isAptBalcony) {
     const cx = -0.9;
     const cy = 0.18 + height + 0.68;
     const cz = zOffset + 0.35;
 
-    // Saucer
-    const saucer = new THREE.Mesh(makeCyl(0.85, 0.68, 0.12, 16, cx, cy - 0.28, cz), mats.coffeeCupMat);
-    saucer.castShadow = true;
-    group.add(saucer);
+    const coffeePivot = new THREE.Group();
+    coffeePivot.position.set(cx, cy, cz);
+    coffeePivot.userData = { kineticType: 'spin' };
 
-    // Cup body
-    const cup = new THREE.Mesh(makeCyl(0.62, 0.44, 0.75, 16, cx, cy + 0.14, cz), mats.coffeeCupMat);
-    cup.castShadow = true;
-    group.add(cup);
-
-    // Dark liquid inside
-    const coffee = new THREE.Mesh(makeCyl(0.55, 0.55, 0.08, 16, cx, cy + 0.44, cz), mats.coffeeLiquidMat);
-    group.add(coffee);
-
-    // Handle
-    const handle = new THREE.Mesh(makeBox(0.12, 0.42, 0.28, cx + 0.62, cy + 0.12, cz), mats.coffeeCupMat);
-    group.add(handle);
+    addMergedBucket(
+      coffeePivot,
+      [
+        paintVerticalGradientVertexColors(makeCyl(0.85, 0.68, 0.12, 16, 0, -0.28, 0), '#faf6f0', -0.4, 0.5, 0.94, 1.02),
+        paintVerticalGradientVertexColors(makeCyl(0.62, 0.44, 0.75, 16, 0, 0.14, 0), '#faf6f0', -0.2, 0.5, 0.92, 1.04),
+        paintVerticalGradientVertexColors(makeBox(0.12, 0.42, 0.28, 0.62, 0.12, 0), '#faf6f0', -0.1, 0.4, 0.92, 1.02),
+        paintVerticalGradientVertexColors(makeCyl(0.55, 0.55, 0.08, 16, 0, 0.44, 0), '#3d2012', 0.4, 0.5, 1.0, 1.0),
+      ],
+      mats.vertexWallMat,
+      true,
+      false,
+    );
+    group.add(coffeePivot);
   }
 
-  // B. Giant 3D Cheeseburger Billboard (on Sunset Café Diner)
+  // B. Giant 3D Cheeseburger Billboard (on Sunset Café Diner — gently rotating 1-draw-call hero sculpture)
   if (lot.rooftopProp === 'burger' || isBurgerDiner) {
     const bx = 0;
     const by = 0.18 + height + 0.72;
     const bz = zOffset;
 
-    // Mounting stilt frame
+    // Static mounting stilt frame
     metalGeos.push(
       makeBox(0.08, 0.6, 0.08, -0.6, by - 0.35, bz),
       makeBox(0.08, 0.6, 0.08, 0.6, by - 0.35, bz),
       makeBox(1.3, 0.06, 0.08, 0, by - 0.12, bz),
     );
 
-    // Bottom bun
-    const bottomBun = new THREE.Mesh(makeCyl(0.72, 0.68, 0.22, 16, bx, by, bz), mats.burgerBunMat);
-    bottomBun.castShadow = true;
-    group.add(bottomBun);
+    const burgerPivot = new THREE.Group();
+    burgerPivot.position.set(bx, by, bz);
+    burgerPivot.userData = { kineticType: 'spin' };
 
-    // Beef patty
-    const patty = new THREE.Mesh(makeCyl(0.76, 0.76, 0.18, 16, bx, by + 0.18, bz), mats.burgerPattyMat);
-    patty.castShadow = true;
-    group.add(patty);
-
-    // Melted yellow cheese (turned box)
-    const cheese = new THREE.Mesh(makeBox(1.05, 0.06, 1.05, bx, by + 0.28, bz, 0, Math.PI / 4), mats.burgerCheeseMat);
-    group.add(cheese);
-
-    // Crisp lettuce
-    const lettuce = new THREE.Mesh(makeCyl(0.8, 0.8, 0.08, 16, bx, by + 0.34, bz), mats.burgerLettuceMat);
-    group.add(lettuce);
-
-    // Top sesame bun
     const topBunGeo = new THREE.SphereGeometry(0.72, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-    topBunGeo.translate(bx, by + 0.38, bz);
-    const topBun = new THREE.Mesh(topBunGeo, mats.burgerBunMat);
-    topBun.castShadow = true;
-    group.add(topBun);
+    topBunGeo.translate(0, 0.38, 0);
+    addMergedBucket(
+      burgerPivot,
+      [
+        paintVerticalGradientVertexColors(makeCyl(0.72, 0.68, 0.22, 16, 0, 0, 0), '#df9c40', -0.12, 0.12, 0.88, 1.02),
+        paintVerticalGradientVertexColors(topBunGeo, '#df9c40', 0.38, 1.1, 0.92, 1.06),
+        paintVerticalGradientVertexColors(makeCyl(0.76, 0.76, 0.18, 16, 0, 0.18, 0), '#5c2c1a', 0.08, 0.28, 0.9, 1.02),
+        paintVerticalGradientVertexColors(makeBox(1.05, 0.06, 1.05, 0, 0.28, 0, 0, Math.PI / 4), '#ffb71b', 0.25, 0.32, 1.0, 1.05),
+        paintVerticalGradientVertexColors(makeCyl(0.8, 0.8, 0.08, 16, 0, 0.34, 0), '#59a836', 0.3, 0.38, 0.95, 1.04),
+      ],
+      mats.vertexWallMat,
+      true,
+      false,
+    );
+    group.add(burgerPivot);
   }
 
-  // C. Giant 3D Steaming Ramen Bowl Billboard (on Sakura Ramen Corner)
+  // C. Giant 3D Steaming Ramen Bowl Billboard (on Sakura Ramen Corner — gently rotating 1-draw-call hero sculpture)
   if (lot.rooftopProp === 'ramen_bowl' || isRamen) {
     const rx = -0.35;
     const ry = 0.18 + height + 0.56;
     const rz = zOffset + 0.1;
 
-    // Bowl pedestal foot
-    const foot = new THREE.Mesh(makeCyl(0.42, 0.48, 0.16, 14, rx, ry - 0.32, rz), mats.awningStripeA);
-    foot.castShadow = true;
-    group.add(foot);
+    const ramenPivot = new THREE.Group();
+    ramenPivot.position.set(rx, ry, rz);
+    ramenPivot.userData = { kineticType: 'spin' };
 
-    // Flared ceramic ramen bowl
-    const bowl = new THREE.Mesh(makeCyl(0.82, 0.45, 0.52, 16, rx, ry, rz), mats.awningStripeA);
-    bowl.castShadow = true;
-    group.add(bowl);
-
-    // Rich golden ramen broth surface
-    const broth = new THREE.Mesh(makeCyl(0.74, 0.74, 0.05, 16, rx, ry + 0.24, rz), mats.burgerCheeseMat);
-    group.add(broth);
-
-    // Narutomaki fishcake & nori garnish
-    const naruto = new THREE.Mesh(makeCyl(0.18, 0.18, 0.04, 12, rx + 0.25, ry + 0.28, rz + 0.12), mats.coffeeCupMat);
-    const nori = new THREE.Mesh(makeBox(0.32, 0.28, 0.03, rx - 0.32, ry + 0.36, rz - 0.22, -0.25, 0.3), mats.metalDark);
-    group.add(naruto, nori);
-
-    // Twin wooden chopsticks resting diagonally across the rim
-    const stickA = new THREE.Mesh(makeBox(0.04, 0.04, 1.35, rx + 0.08, ry + 0.36, rz, 0.22, 0.35), mats.woodTrim);
-    const stickB = new THREE.Mesh(makeBox(0.04, 0.04, 1.35, rx + 0.18, ry + 0.36, rz + 0.04, 0.22, 0.28), mats.woodTrim);
-    stickA.castShadow = true;
-    stickB.castShadow = true;
-    group.add(stickA, stickB);
+    addMergedBucket(
+      ramenPivot,
+      [
+        paintVerticalGradientVertexColors(makeCyl(0.42, 0.48, 0.16, 14, 0, -0.32, 0), '#c93828', -0.4, -0.2, 0.88, 1.0),
+        paintVerticalGradientVertexColors(makeCyl(0.82, 0.45, 0.52, 16, 0, 0, 0), '#c93828', -0.26, 0.26, 0.9, 1.04),
+        paintVerticalGradientVertexColors(makeCyl(0.74, 0.74, 0.05, 16, 0, 0.24, 0), '#ffb71b', 0.2, 0.28, 1.0, 1.05),
+        paintVerticalGradientVertexColors(makeCyl(0.18, 0.18, 0.04, 12, 0.25, 0.28, 0.12), '#faf6f0', 0.26, 0.3, 1.0, 1.0),
+        paintVerticalGradientVertexColors(makeBox(0.32, 0.28, 0.03, -0.32, 0.36, -0.22, -0.25, 0.3), '#232429', 0.2, 0.5, 0.9, 1.0),
+        paintVerticalGradientVertexColors(makeBox(0.04, 0.04, 1.35, 0.08, 0.36, 0, 0.22, 0.35), '#7a4c33', 0.2, 0.5, 0.95, 1.04),
+        paintVerticalGradientVertexColors(makeBox(0.04, 0.04, 1.35, 0.18, 0.36, 0.04, 0.22, 0.28), '#7a4c33', 0.2, 0.5, 0.95, 1.04),
+      ],
+      mats.vertexWallMat,
+      true,
+      false,
+    );
+    group.add(ramenPivot);
   }
 
   // D. General AC Units & Rooftop Antennas
@@ -1143,8 +1259,8 @@ export function buildProceduralLotMesh(
   }
 
   // MERGE ALL BUCKETS INTO CLEAN COMPONENT MESHES
-  addMergedBucket(group, facadeGeos, facadeMat, true, true);
-  addMergedBucket(group, accentGeos, accentMat, true, true);
+  addMergedBucket(group, facadeGeos, mats.vertexWallMat, true, true);
+  addMergedBucket(group, accentGeos, mats.vertexAccentMat, true, true);
   addMergedBucket(group, trimGeos, mats.concreteTrim, true, true);
   addMergedBucket(group, metalGeos, mats.metalDark, true, true);
   addMergedBucket(group, woodTrimGeos, mats.woodTrim, true, true);
@@ -1158,7 +1274,8 @@ export function buildProceduralLotMesh(
   if (lot.neonSign) {
     const isVertical = isCommercialTower || lot.style === 'commercial_mid';
     let signTex: THREE.CanvasTexture | null = null;
-    if (typeof document !== 'undefined') {
+    const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+    if (!isJsdom && typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = isVertical ? 128 : 512;
       canvas.height = isVertical ? 512 : 128;
@@ -1226,4 +1343,149 @@ export function buildProceduralLotMesh(
   }
 
   return group;
+}
+
+export interface ConsolidatedCityBuildings {
+  root: THREE.Group;
+  kineticGroups: THREE.Object3D[];
+  neonMaterials: THREE.MeshStandardMaterial[];
+  dispose: () => void;
+}
+
+/**
+ * Consolidates all procedural buildable city lots into single city-wide static meshes per
+ * shared material bucket while preserving kinetic hero sub-groups (rotating billboards &
+ * swinging playground seats) and unique CanvasTexture neon signs.
+ * Cuts static building draw calls from ~185 down to ~32.
+ */
+export function buildConsolidatedCityBuildings(
+  lots: CityLot[],
+  mats: BuildingSharedMaterials,
+): ConsolidatedCityBuildings {
+  const root = new THREE.Group();
+  root.name = 'consolidated-city-buildings';
+
+  const kineticGroups: THREE.Object3D[] = [];
+  const neonMaterials: THREE.MeshStandardMaterial[] = [];
+
+  interface StaticBucket {
+    material: THREE.Material;
+    geos: THREE.BufferGeometry[];
+    castShadow: boolean;
+    receiveShadow: boolean;
+  }
+
+  const buckets = new Map<THREE.Material, StaticBucket>();
+  const lotMatrix = new THREE.Matrix4();
+  const rotQuat = new THREE.Quaternion();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const posVec = new THREE.Vector3();
+  const scaleVec = new THREE.Vector3(1, 1, 1);
+
+  for (const lot of lots) {
+    const lotGroup = buildProceduralLotMesh(lot, mats);
+    posVec.set(lot.worldPos.x, lot.worldPos.y, lot.worldPos.z);
+    rotQuat.setFromAxisAngle(upAxis, lot.rotationY);
+    lotMatrix.compose(posVec, rotQuat, scaleVec);
+
+    // Traverse top-level children of lotGroup: kinetic sub-groups stay independent, static meshes batch!
+    const children = [...lotGroup.children];
+    for (const child of children) {
+      if (child.userData?.kineticType) {
+        // Transform kinetic pivot into world space
+        child.position.applyMatrix4(lotMatrix);
+        child.rotation.y += lot.rotationY;
+        root.add(child);
+        kineticGroups.push(child);
+        continue;
+      }
+
+      if (child instanceof THREE.Mesh) {
+        let mat = child.material as THREE.MeshStandardMaterial;
+        const worldGeo = child.geometry.clone();
+        worldGeo.applyMatrix4(lotMatrix);
+        child.geometry.dispose();
+
+        if (mat.userData?.isNeon) {
+          neonMaterials.push(mat);
+          const neonMesh = new THREE.Mesh(worldGeo, mat);
+          root.add(neonMesh);
+          continue;
+        }
+
+        // Collapse all plain opaque matte palette materials into the single shared vertexWallMat bucket
+        const isPlainMatte =
+          mat !== mats.vertexWallMat &&
+          mat !== mats.vertexAccentMat &&
+          !mat.transparent &&
+          (mat.metalness ?? 0) < 0.15 &&
+          mat.emissive.getHex() === 0x000000 &&
+          !mat.userData?.uTime;
+
+        if (isPlainMatte && !worldGeo.getAttribute('color')) {
+          const pos = worldGeo.getAttribute('position');
+          const colors = new Float32Array(pos.count * 3);
+          const c = mat.color;
+          for (let i = 0; i < pos.count; i++) {
+            colors[i * 3] = c.r;
+            colors[i * 3 + 1] = c.g;
+            colors[i * 3 + 2] = c.b;
+          }
+          worldGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+          mat = mats.vertexWallMat;
+        }
+
+        if (!worldGeo.getAttribute('uv')) {
+          const pos = worldGeo.getAttribute('position');
+          const uvs = new Float32Array(pos.count * 2);
+          for (let i = 0; i < pos.count; i++) {
+            uvs[i * 2] = pos.getX(i) * 0.25;
+            uvs[i * 2 + 1] = pos.getY(i) * 0.25;
+          }
+          worldGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        }
+
+        let bucket = buckets.get(mat);
+        if (!bucket) {
+          bucket = {
+            material: mat,
+            geos: [],
+            castShadow: child.castShadow,
+            receiveShadow: child.receiveShadow,
+          };
+          buckets.set(mat, bucket);
+        } else {
+          bucket.castShadow = bucket.castShadow || child.castShadow;
+          bucket.receiveShadow = bucket.receiveShadow || child.receiveShadow;
+        }
+        bucket.geos.push(worldGeo);
+      }
+    }
+  }
+
+  for (const bucket of buckets.values()) {
+    // Strip unused attributes if inconsistent across primitives before merging
+    const allHaveColor = bucket.geos.every((g) => g.getAttribute('color') !== undefined);
+    const allHaveUv = bucket.geos.every((g) => g.getAttribute('uv') !== undefined);
+    for (const g of bucket.geos) {
+      if (!allHaveColor && g.getAttribute('color')) g.deleteAttribute('color');
+      if (!allHaveUv && g.getAttribute('uv')) g.deleteAttribute('uv');
+    }
+    addMergedBucket(root, bucket.geos, bucket.material, bucket.castShadow, bucket.receiveShadow);
+  }
+
+  const dispose = () => {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
+    for (const nm of neonMaterials) {
+      nm.map?.dispose();
+      nm.emissiveMap?.dispose();
+      nm.dispose();
+    }
+  };
+
+  return { root, kineticGroups, neonMaterials, dispose };
 }

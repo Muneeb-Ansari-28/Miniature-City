@@ -61,17 +61,22 @@ test('Visual Inspection: Verify all enrichment details, animals, playground, and
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(outputDir, '04_sakura_ramen.png') });
 
-  // 5. Top-down view
-  await openMenu();
-  await page.getByRole('button', { name: 'Top-Down' }).click();
-  await page.waitForTimeout(1600);
-  await page.screenshot({ path: path.join(outputDir, '05_top_down.png') });
+  // 5. Night Neon & Rainy Puddle Reflections
+  await page.keyboard.press('n');
+  await page.keyboard.press('r');
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: path.join(outputDir, '05_night_rain_puddles.png') });
+  await page.keyboard.press('r');
+  await page.keyboard.press('n');
+  await page.waitForTimeout(600);
 
-  // Verify telemetry & performance budgets
+  // Verify true unmasked telemetry & performance budgets
   const stats = await page.evaluate(() => window.__CITY_STATS__);
   expect(stats).toBeDefined();
   console.log('=== CITY TELEMETRY STATS ===', stats);
+  expect(stats!.drawCalls).toBeGreaterThan(10);
   expect(stats!.drawCalls).toBeLessThan(100);
+  expect(stats!.triangles).toBeGreaterThan(5_000);
   expect(stats!.triangles).toBeLessThan(150_000);
 
   console.log('=== CONSOLE WARNINGS ===', warnings);

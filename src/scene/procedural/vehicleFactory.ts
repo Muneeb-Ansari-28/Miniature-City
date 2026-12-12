@@ -12,6 +12,36 @@ export interface VehicleGeometryPack {
 /**
  * Creates high-detail wheel geometries: outer dark rubber tire and inner recessed silver hubcap.
  */
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  merged.computeVertexNormals();
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+function pushLicensePlatesAndArches(
+  chromeGeos: THREE.BufferGeometry[],
+  glassGeos: THREE.BufferGeometry[],
+  frontZ: number,
+  rearZ: number,
+  wdx: number,
+  wdz: number,
+): void {
+  const plateF = new THREE.BoxGeometry(0.28, 0.08, 0.02);
+  plateF.translate(0, 0.24, frontZ + 0.03);
+  const plateR = new THREE.BoxGeometry(0.28, 0.08, 0.02);
+  plateR.translate(0, 0.25, rearZ - 0.03);
+  chromeGeos.push(plateF, plateR);
+
+  for (const sx of [-wdx + 0.04, wdx - 0.04]) {
+    for (const sz of [-wdz, wdz]) {
+      const arch = new THREE.BoxGeometry(0.14, 0.22, 0.44);
+      arch.translate(sx, 0.23, sz);
+      glassGeos.push(arch);
+    }
+  }
+}
+
 export function createWheelGeometries(): {
   tire: THREE.BufferGeometry;
   hubcap: THREE.BufferGeometry;
@@ -29,8 +59,7 @@ export function createWheelGeometries(): {
   lugNut.rotateZ(Math.PI / 2);
   lugNut.translate(0.08, 0, 0);
 
-  const hubcap = mergeGeometries([hubGeo, lugNut], false)!;
-  hubcap.computeVertexNormals();
+  const hubcap = mergeAndDispose([hubGeo, lugNut]);
 
   tireGeo.computeVertexNormals();
   return { tire: tireGeo, hubcap };
@@ -148,14 +177,11 @@ export function createSedanGeometries(): VehicleGeometryPack {
   exhaust.rotateX(Math.PI / 2);
   exhaust.translate(-0.32, 0.19, -1.09);
   chromeGeos.push(exhaust);
+  pushLicensePlatesAndArches(chromeGeos, glassGeos, 1.09, -1.08, 0.48, 0.62);
 
-  const body = mergeGeometries(bodyGeos, false)!;
-  const glass = mergeGeometries(glassGeos, false)!;
-  const chrome = mergeGeometries(chromeGeos, false)!;
-
-  body.computeVertexNormals();
-  glass.computeVertexNormals();
-  chrome.computeVertexNormals();
+  const body = mergeAndDispose(bodyGeos);
+  const glass = mergeAndDispose(glassGeos);
+  const chrome = mergeAndDispose(chromeGeos);
 
   return { body, glass, chrome };
 }
@@ -174,8 +200,7 @@ export function createTaxiGeometries(): VehicleGeometryPack {
   signBody.translate(0, 0.93, -0.06);
   signGeos.push(base, signBody);
 
-  const roofSign = mergeGeometries(signGeos, false)!;
-  roofSign.computeVertexNormals();
+  const roofSign = mergeAndDispose(signGeos);
 
   return {
     ...pack,
@@ -255,14 +280,11 @@ export function createCompactGeometries(): VehicleGeometryPack {
     chromeGeos.push(mirror);
   }
   chromeGeos.push(frontBumper, rearBumper, grille);
+  pushLicensePlatesAndArches(chromeGeos, glassGeos, 0.9, -0.9, 0.44, 0.52);
 
-  const body = mergeGeometries(bodyGeos, false)!;
-  const glass = mergeGeometries(glassGeos, false)!;
-  const chrome = mergeGeometries(chromeGeos, false)!;
-
-  body.computeVertexNormals();
-  glass.computeVertexNormals();
-  chrome.computeVertexNormals();
+  const body = mergeAndDispose(bodyGeos);
+  const glass = mergeAndDispose(glassGeos);
+  const chrome = mergeAndDispose(chromeGeos);
 
   return { body, glass, chrome };
 }
@@ -341,14 +363,11 @@ export function createVanGeometries(): VehicleGeometryPack {
   }
 
   chromeGeos.push(frontBumper, rearStepBumper);
+  pushLicensePlatesAndArches(chromeGeos, glassGeos, 1.25, -1.26, 0.52, 0.72);
 
-  const body = mergeGeometries(bodyGeos, false)!;
-  const glass = mergeGeometries(glassGeos, false)!;
-  const chrome = mergeGeometries(chromeGeos, false)!;
-
-  body.computeVertexNormals();
-  glass.computeVertexNormals();
-  chrome.computeVertexNormals();
+  const body = mergeAndDispose(bodyGeos);
+  const glass = mergeAndDispose(glassGeos);
+  const chrome = mergeAndDispose(chromeGeos);
 
   return { body, glass, chrome };
 }
@@ -410,20 +429,21 @@ export function createBusGeometries(): VehicleGeometryPack {
     chromeGeos.push(mirrorStem, mirror);
   }
 
-  // Destination board banner above windshield
+  // Destination board banner above windshield (also exposed as illuminated roofSign)
   const destBoard = new THREE.BoxGeometry(0.82, 0.14, 0.06);
   destBoard.translate(0, 1.32, 1.68);
   chromeGeos.push(destBoard);
+  pushLicensePlatesAndArches(chromeGeos, glassGeos, 1.7, -1.7, 0.56, 1.05);
 
-  const body = mergeGeometries(bodyGeos, false)!;
-  const glass = mergeGeometries(glassGeos, false)!;
-  const chrome = mergeGeometries(chromeGeos, false)!;
+  const routeLed = new THREE.BoxGeometry(0.74, 0.1, 0.04);
+  routeLed.translate(0, 1.32, 1.71);
+  routeLed.computeVertexNormals();
 
-  body.computeVertexNormals();
-  glass.computeVertexNormals();
-  chrome.computeVertexNormals();
+  const body = mergeAndDispose(bodyGeos);
+  const glass = mergeAndDispose(glassGeos);
+  const chrome = mergeAndDispose(chromeGeos);
 
-  return { body, glass, chrome };
+  return { body, glass, chrome, roofSign: routeLed };
 }
 
 /**

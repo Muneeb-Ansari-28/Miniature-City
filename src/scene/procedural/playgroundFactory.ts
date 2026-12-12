@@ -11,6 +11,12 @@ function ensureIndexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return geo;
 }
 
+function mergeAndDispose(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geos, false)!;
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
 export interface SlideGeometries {
   wood: THREE.BufferGeometry;
   chute: THREE.BufferGeometry;
@@ -156,9 +162,9 @@ export function createPlaygroundSlideGeometries(): SlideGeometries {
   roofGeos.push(ensureIndexed(roof));
 
   return {
-    wood: mergeGeometries(woodGeos, false)!,
-    chute: mergeGeometries(chuteGeos, false)!,
-    roof: mergeGeometries(roofGeos, false)!,
+    wood: mergeAndDispose(woodGeos),
+    chute: mergeAndDispose(chuteGeos),
+    roof: mergeAndDispose(roofGeos),
   };
 }
 
@@ -222,8 +228,8 @@ export function createSwingSetGeometries(): SwingGeometries {
   }
 
   return {
-    frame: mergeGeometries(frameGeos, false)!,
-    seats: mergeGeometries(seatGeos, false)!,
+    frame: mergeAndDispose(frameGeos),
+    seats: mergeAndDispose(seatGeos),
   };
 }
 
@@ -279,9 +285,9 @@ export function createSandboxGeometries(): SandboxGeometries {
   toyGeos.push(ensureIndexed(shovel));
 
   return {
-    rim: mergeGeometries(rimGeos, false)!,
-    sand: mergeGeometries(sandGeos, false)!,
-    toys: mergeGeometries(toyGeos, false)!,
+    rim: mergeAndDispose(rimGeos),
+    sand: mergeAndDispose(sandGeos),
+    toys: mergeAndDispose(toyGeos),
   };
 }
 
@@ -339,8 +345,8 @@ export function createSeesawGeometries(): SeesawGeometries {
   }
 
   return {
-    fulcrum: mergeGeometries(fulcrumGeos, false)!,
-    plank: mergeGeometries(plankGeos, false)!,
+    fulcrum: mergeAndDispose(fulcrumGeos),
+    plank: mergeAndDispose(plankGeos),
   };
 }
 
@@ -404,9 +410,9 @@ export function createGardenAmenitiesGeometries(): GardenAmenitiesGeometries {
   }
 
   return {
-    birdbath: mergeGeometries(birdbathGeos, false)!,
-    water: mergeGeometries(waterGeos, false)!,
-    fountain: mergeGeometries(fountainGeos, false)!,
-    steppingStones: mergeGeometries(stonesGeos, false)!,
+    birdbath: mergeAndDispose(birdbathGeos),
+    water: mergeAndDispose(waterGeos),
+    fountain: mergeAndDispose(fountainGeos),
+    steppingStones: mergeAndDispose(stonesGeos),
   };
 }

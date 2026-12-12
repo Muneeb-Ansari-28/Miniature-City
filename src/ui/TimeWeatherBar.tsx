@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatClockTime } from '@/sim/atmosphereSim';
 import { useCityStore } from '@/store/useCityStore';
+import { triggerCityScreenshot } from '@/utils/screenshotBridge';
 
 const TIME_PRESETS = [
   { label: 'Morning', hours: 8.5 },
@@ -51,17 +52,7 @@ export function TimeWeatherBar() {
   };
 
   const handleScreenshot = () => {
-    const canvas = document.querySelector('canvas');
-    if (!canvas) return;
-    try {
-      const dataUrl = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.download = `miniature-city-${formatClockTime(timeOfDay).replace(':', '')}.png`;
-      link.href = dataUrl;
-      link.click();
-    } catch {
-      // Ignore if canvas is tainted or unavailable in tests
-    }
+    triggerCityScreenshot(`miniature-city-${formatClockTime(timeOfDay).replace(':', '')}.png`);
   };
 
   return (
@@ -77,8 +68,8 @@ export function TimeWeatherBar() {
 
         <button
           type="button"
-          title="Auto 24h Day/Night Cycle"
-          aria-label="Toggle auto day-night cycle"
+          title="Auto 24h Clock Cycle"
+          aria-label="Toggle automatic 24h clock"
           aria-pressed={autoCycleTime}
           onClick={toggleAutoCycleTime}
           className={`flex h-6 w-6 items-center justify-center rounded-md transition ${

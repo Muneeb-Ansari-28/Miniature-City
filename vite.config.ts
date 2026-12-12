@@ -16,6 +16,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
+          'ui-vendor': ['react', 'react-dom', 'zustand', 'lucide-react'],
           three: ['three'],
           r3f: ['@react-three/fiber', '@react-three/drei'],
           postfx: ['@react-three/postprocessing', 'postprocessing'],
